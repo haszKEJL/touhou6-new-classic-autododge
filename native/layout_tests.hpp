@@ -19,6 +19,12 @@ template<class Require> void layoutPrimitiveTests(Require require) {
     code.bytes=copy; const int32_t negative=-0x1007;
     std::memcpy(code.bytes.data()+3,&negative,4); code.rva=0x3000;
     require(code.rip(0,3,7,4)==0x2000,"References support negative displacements");
+    const char* const variants[]={"48 8D 05 ?? ?? ?? ??","48 8D 0D ?? ?? ?? ??"};
+    require(code.findVariant("variant",variants,0,code.bytes.size()).variant==0,"Variant resolver selects the single matching layout");
+    require(code.findIn("48 8D 05 ?? ?? ?? ??","scoped",0,code.bytes.size())==0,"Scoped search respects explicit bounds");
+    require(rejects([&]{code.findIn("48 8D 05 ?? ?? ?? ??","out-of-range",1,code.bytes.size());}),"Scoped search excludes hits outside the active simulation range");
+    const char* const bothMatch[]={"48 8D 05 ?? ?? ?? ??","48 8D ?? ?? ?? ?? ??"};
+    require(rejects([&]{code.findVariant("ambiguous",bothMatch,0,code.bytes.size());}),"Ambiguous variant matches fail closed");
 }
 
 // Exercise every global address after a simulated relink. Only a private copy of
@@ -29,7 +35,8 @@ inline void verifyLayoutRelocation(const ExecutableCode& original) {
     constexpr uintptr_t delta=0x3000;
     relocated.rva+=delta; relocated.imageSize+=delta;
     for(auto& range:relocated.writable) range.begin+=delta;
-    const auto record=relocated.find("48 8D 0C 40 48 C1 E1 07 48 8D B6 ?? ?? ?? ?? 48 03 F1 48 8D 4E 18","spell record relocation");
+    const auto sim=resolveSimRange(relocated);
+    const auto record=relocated.findVariant("spell record relocation",spellRecordPatterns,sim.begin,sim.end).offset;
     const auto movedTable=uint32_t(before.spellRecords+delta);
     std::memcpy(relocated.bytes.data()+record+11,&movedTable,4);
     const auto after=resolveLayout(relocated);

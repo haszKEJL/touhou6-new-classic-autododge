@@ -33,7 +33,7 @@ Opening the panel pauses automation, not the game. Pause the stage first if you 
 
 Windows x64 and DirectX 11. The known New Classic 1.03 build uses its verified legacy layout. Other New Classic builds are resolved from unique signatures in the executable instead of relying on fixed absolute offsets. When a signature is missing or ambiguous, the launcher stops without enabling input. This can cover updates that preserve the relevant code, but a future update that changes it still needs validation and possibly a resolver update. The original 2002 game is not supported. Game files and saves are not included.
 
-Version 1.5.0 was tested with Steam build 25306795, SHA-256 `48630a42a2eb6762d0db2a7e0d151203efbe67220fef7d2f9d0d51857928ac82`. Player, bullets, lasers, pickups, enemies, pause flags and spell records are resolved together. Extra-stage routes use the game's frame counter and spell names as before.
+Version 1.7.1 was tested with Steam build 27438036, SHA-256 `aaaf4bb974a4e652cd5a7a573af6c28104d5d413d7594df9115358c053f23b55` (as well as earlier Steam build 25306795, SHA-256 `48630a42a2eb6762d0db2a7e0d151203efbe67220fef7d2f9d0d51857928ac82`). When an executable contains multiple replay-compatibility simulation modules (`sim_current` and legacy `sim_v*` copies), the resolver bounds discovery to the active `sim_current` module before validating player, bullets, lasers, pickups, enemies, pause flags and spell records. Extra-stage routes use the game's frame counter and spell names as before.
 
 Extra-stage routes are experimental. The bot can still get hit, miss items or use bombs too late; it does not guarantee a clear.
 

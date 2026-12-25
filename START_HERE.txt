@@ -1,4 +1,4 @@
-Scarlet Assist 1.7.0
+Scarlet Assist 1.7.1
 Author: haszKEJL
 
 1. Extract the full ZIP.
