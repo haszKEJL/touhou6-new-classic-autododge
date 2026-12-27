@@ -25,6 +25,22 @@ template<class Require> void layoutPrimitiveTests(Require require) {
     require(rejects([&]{code.findIn("48 8D 05 ?? ?? ?? ??","out-of-range",1,code.bytes.size());}),"Scoped search excludes hits outside the active simulation range");
     const char* const bothMatch[]={"48 8D 05 ?? ?? ?? ??","48 8D ?? ?? ?? ?? ??"};
     require(rejects([&]{code.findVariant("ambiguous",bothMatch,0,code.bytes.size());}),"Ambiguous variant matches fail closed");
+    code.bytes.clear(); code.rva=0x1000;
+    auto append=[&](const char* text) {
+        for(int byte:ExecutableCode::pattern(text)) code.bytes.push_back(byte<0 ? 0:byte);
+    };
+    append(difficultyPattern);
+    int32_t displacement=0x2000-0x1006;
+    std::memcpy(code.bytes.data()+2,&displacement,4);
+    code.bytes.resize(0x58);
+    append(lunaticPayoutPattern);
+    auto difficulty=[&]{return resolveDifficulty(code,{0,code.bytes.size()});};
+    require(difficulty()==0x2000,"Read difficulty from the verified point scoring switch");
+    code.bytes.back()^=1;
+    require(!difficulty(),"Unknown point formula falls back to generic scoring");
+    code.bytes.back()^=1;
+    append(difficultyPattern);
+    require(!difficulty(),"Never guess difficulty from duplicate branches");
 }
 
 // Exercise every global address after a simulated relink. Only a private copy of
@@ -46,4 +62,6 @@ inline void verifyLayoutRelocation(const ExecutableCode& original) {
         &GameLayout::timeStop,&GameLayout::spellState,&GameLayout::spellId,&GameLayout::spellRecords,&GameLayout::translations};
     for(auto field:fields) if(after.*field!=before.*field+delta)
         throw std::runtime_error("Layout relocation regression: a global address stayed fixed.");
+    if(after.difficulty!=(before.difficulty ? before.difficulty+delta:0))
+        throw std::runtime_error("Difficulty field did not follow relink.");
 }

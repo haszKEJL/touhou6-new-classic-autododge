@@ -17,13 +17,13 @@ $stage=Join-Path $releaseRoot ('.package-'+[guid]::NewGuid().ToString('N'))
 $bundle=Join-Path $stage 'ScarletAssist'
 try {
     New-Item -ItemType Directory -Path (Join-Path $bundle 'bin'),(Join-Path $bundle 'licenses') -Force | Out-Null
-    foreach($name in @('scarlet_launcher.exe','scarlet_assist.dll')) {
+    foreach($name in @('scarlet_launcher.exe','scarlet_assist.dll','scarlet_studio.exe')) {
         Copy-Item -LiteralPath (Join-Path $BinaryDirectory $name) -Destination (Join-Path $bundle 'bin')
     }
-    Copy-Item -LiteralPath 'run.bat','START_HERE.txt' -Destination $bundle
+    Copy-Item -LiteralPath 'run.bat','studio.bat','START_HERE.txt','STUDIO_PL.txt' -Destination $bundle
     Copy-Item -LiteralPath 'vendor\imgui\LICENSE.txt' -Destination (Join-Path $bundle 'licenses\Dear-ImGui.txt')
     Copy-Item -LiteralPath 'vendor\minhook\LICENSE.txt' -Destination (Join-Path $bundle 'licenses\MinHook.txt')
-    $archive=Join-Path $releaseRoot "ScarletAssist-$version-Windows-x64.zip"
+    $archive=Join-Path $releaseRoot "ScarletAssist-Analyzer-$version-Windows-x64.zip"
     Compress-Archive -LiteralPath $bundle -DestinationPath $archive -Force
     $hash=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
     Set-Content -LiteralPath ($archive+'.sha256') -Value ($hash+'  '+(Split-Path $archive -Leaf)) -Encoding ascii

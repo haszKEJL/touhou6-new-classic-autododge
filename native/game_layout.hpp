@@ -13,14 +13,18 @@
 // use the code references below and fail closed if their structure changes.
 struct GameLayout {
     uintptr_t spellState{},spellId{},spellRecords{},power{},bombs{},gui{},translations{};
+    uintptr_t difficulty{}; // Optional, only the verified scoring switch can supply this.
     size_t spellRecordStride{},spellRecordName{},spellRecordCount{};
     size_t bombActive{},bombGrace{},dialogue{};
     uintptr_t player{}; size_t playerXY{},playerRadius{},speed{},focusSpeed{},playerState{};
     uintptr_t bullets{}; size_t bulletStride{},bulletCount{},bulletXY{},bulletVelocity{},bulletState{},bulletSize{},bulletAge{};
+    bool bulletPhysics=false;
+    size_t bulletSpeed=0x00,bulletExInterval=0x04,bulletExFlags=0x14,bulletAngVel=0x18,bulletExCounter=0x1c,bulletExLimit=0x20,bulletCurSpeed=0x24,bulletAngle=0x40,bulletExDuration=0x48,bulletSpeedAcc=0x600,bulletAccel=0x608,bulletExAngle=0x614;
     uintptr_t lasers{},simulationFrame{}; size_t laserStride{},laserCount{},laserWidth{},laserTimer{},laserStart{},laserEnd{},laserAngle{},laserDuration{},laserSpeed{},laserStartTime{},laserInUse{},laserOrigin{},laserLength{},laserPhase{};
     uintptr_t scene{},pause{},retry{},menu{},timeStop{};
     uintptr_t items{}; size_t itemStride{},itemCount{},itemActive{},itemXY{},itemVelocity{},itemType{};
-    uintptr_t enemies{}; size_t enemyStride{},enemyCount{},enemyXY{},enemyFlags{},enemyLife{},enemySize{},enemyVelocity{};
+    uintptr_t enemies{}; size_t enemyStride{},enemyCount{},enemyXY{},enemyFlags{},enemyLife{},enemySize{},enemyVelocity{},enemyDrop=0x10a8;
+    bool enemyInteractiveChecked=false,enemyDropKnown=false;
     bool signatureResolved=false;
 };
 
@@ -181,6 +185,23 @@ inline CodeRange resolveSimRange(const ExecutableCode& code) {
     return {begin,end,true};
 }
 
+// In the point-item handler, cases 0/1 share a payout, 2 is Hard and
+// 3 jumps to the 200000 / (184560 - 270*y) branch. Older builds can
+// still use standard Score priority if this particular switch changes.
+inline constexpr const char* difficultyPattern=
+    "8B 0D ?? ?? ?? ?? 85 C9 0F 84 ?? ?? ?? ?? 83 E9 01 0F 84 ?? ?? ?? ?? 83 E9 01 74 ?? 83 E9 01 74 37 83 F9 01";
+inline constexpr const char* lunaticPayoutPattern=
+    "F3 0F 2C 46 14 3B C2 7D 0B 41 BF 40 0D 03 00 45 3B FF EB ?? 69 C0 0E 01 00 00 41 BF F0 D0 02 00 44 2B F8";
+inline uintptr_t resolveDifficulty(const ExecutableCode& code,CodeRange sim) {
+    const auto loads=ExecutableCode::findAll(code.bytes,ExecutableCode::pattern(difficultyPattern),sim.begin,sim.end);
+    if(loads.size()!=1) return 0;
+    const auto at=loads.front();
+    const auto branch=at+33+0x37;
+    const auto payout=ExecutableCode::pattern(lunaticPayoutPattern);
+    if(ExecutableCode::findAll(code.bytes,payout,branch,std::min(sim.end,branch+payout.size())).empty()) return 0;
+    return code.rip(at,2,6,4);
+}
+
 inline constexpr const char* spellRecordPatterns[]={
     "48 8D 0C 40 48 C1 E1 07 48 8D B6 ?? ?? ?? ?? 48 03 F1 48 8D 4E 18",
     "48 8D 0C 40 48 C1 E1 07 48 8D 99 ?? ?? ?? ?? 49 03 DC 48 8D 4B 18"
@@ -222,6 +243,7 @@ inline GameLayout resolveLayout(const ExecutableCode& code) {
 
     const auto power=code.findIn("0F B7 05 ?? ?? ?? ?? 66 83 F8 10 77 04 8B C6 EB 08 B9 F0 FF 00 00 66 03 C1","power field",sim.begin,sim.end);
     l.power=code.rip(power,3,7,2);
+    l.difficulty=resolveDifficulty(code,sim);
     const auto bomb=code.findIn("48 8B 05 ?? ?? ?? ?? 39 B0 B0 36 00 00 0F 8D ?? ?? ?? ?? 39 B1 3C 77 00 00 0F 84 ?? ?? ?? ?? 0F B6 0D ?? ?? ?? ?? 84 C9","bomb and dialogue fields",sim.begin,sim.end);
     l.gui=code.rip(bomb,3,7,8); l.bombs=code.rip(bomb+31,3,7);
     code.findIn("40 38 B1 C8 9E 00 00 74 ?? 48 8B 81 D0 9E 00 00 FF D0","active bomb field",sim.begin,sim.end);
@@ -271,6 +293,14 @@ inline GameLayout resolveLayout(const ExecutableCode& code) {
     const auto translation=code.findVariant("spell translations",translationPatterns,0,code.bytes.size());
     l.translations=code.rip(translation.offset,3,7,8);
     l.signatureResolved=true;
+    l.bulletPhysics=
+        ExecutableCode::findAll(code.bytes,ExecutableCode::pattern("0F B7 4B 14 66 85 C9 0F 84 ?? ?? ?? ?? 41 84 CC"),sim.begin,sim.end).size()==1 &&
+        ExecutableCode::findAll(code.bytes,ExecutableCode::pattern("F3 0F 10 4B 08 F3 0F 58 8B 08 06 00 00"),sim.begin,sim.end).size()==1 &&
+        ExecutableCode::findAll(code.bytes,ExecutableCode::pattern("F3 0F 10 7B 18 41 8B CD F3 0F 58 7B 40"),sim.begin,sim.end).size()==1;
+    l.enemyInteractiveChecked=
+        ExecutableCode::findAll(code.bytes,ExecutableCode::pattern("A8 04 0F 84 ?? ?? ?? ?? F6 83 BE 00 00 00 08"),sim.begin,sim.end).size()==1;
+    l.enemyDropKnown=
+        !ExecutableCode::findAll(code.bytes,ExecutableCode::pattern("88 83 A8 10 00 00"),sim.begin,sim.end).empty();
     return l;
 }
 
@@ -280,5 +310,7 @@ inline void printLayout(const GameLayout& l,std::ostream& out) {
        <<"\npower=0x"<<l.power<<" bombs=0x"<<l.bombs<<" gui=0x"<<l.gui
        <<" scene=0x"<<l.scene<<" pause=0x"<<l.pause<<" timeStop=0x"<<l.timeStop
        <<"\nspellState=0x"<<l.spellState<<" spellId=0x"<<l.spellId<<" records=0x"<<l.spellRecords
-       <<" translations=0x"<<l.translations<<std::dec<<'\n';
+       <<" translations=0x"<<l.translations<<" difficulty=0x"<<l.difficulty<<std::dec
+       <<"\nbulletPhysics="<<l.bulletPhysics<<" enemyInteractive="<<l.enemyInteractiveChecked
+       <<" enemyDrop="<<l.enemyDropKnown<<'\n';
 }

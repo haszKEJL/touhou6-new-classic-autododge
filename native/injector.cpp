@@ -11,6 +11,17 @@ int main() {
         DWORD pid=findGame(); if(!pid) throw std::runtime_error("Uruchom th06nc.exe, a nastepnie ponownie run.bat.");
         if(remoteModule(pid,L"scarlet_assist.dll")) { std::cout<<"Panel jest juz zaladowany. W grze nacisnij Insert.\n"; return 0; }
         Game validation(pid);
+        const auto stateDir=build_guard::defaultStateFolder();
+        const auto report=build_guard::inspectExecutable(validation.imagePath,stateDir);
+        if(report.changedSinceLast) {
+            std::cout<<"UWAGA: Wykryto zmiane th06nc.exe od ostatniego uruchomienia (nowy build Steam lub aktualizacja).\n";
+        }
+        if(report.status==build_guard::BuildStatus::CompatibleNewBuild || report.status==build_guard::BuildStatus::Degraded) {
+            std::cout<<"UWAGA ["<<build_guard::statusLabel(report.status,1)<<"]: ";
+            if(!report.warnings.empty()) std::cout<<report.warnings.front()<<'\n';
+            else std::cout<<"Uruchom studio.bat -> Diagnostyka wersji gry, aby sprawdzic szczegoly.\n";
+        }
+        build_guard::saveLastBuild(stateDir,report);
         wchar_t ownPath[32768]{}; GetModuleFileNameW(nullptr,ownPath,32768);
         auto dll=std::filesystem::path(ownPath).parent_path()/L"scarlet_assist.dll";
         if(!std::filesystem::is_regular_file(dll)) throw std::runtime_error("Brak scarlet_assist.dll obok launchera.");
@@ -34,7 +45,17 @@ int main() {
         if(WaitForSingleObject(thread.value,15000)!=WAIT_OBJECT_0) throw std::runtime_error("Loading is still pending. DLL path retained; do not run another injector until game restart.");
         VirtualFreeEx(process.value,buffer,0,MEM_RELEASE);
         if(!remoteModule(pid,L"scarlet_assist.dll")) throw std::runtime_error("Game could not load scarlet_assist.dll");
-        std::cout<<"Scarlet Assist zaladowany. Insert: panel. F9: wylacz wszystkie funkcje.\n";
+        std::cout<<"Scarlet Assist "<<app::version<<" zaladowany. Insert: panel. F9: wylacz wszystkie funkcje.\n";
         return 0;
-    } catch(const std::exception& e) { std::cerr<<"ERROR: "<<e.what()<<'\n'; return 1; }
+    } catch(const std::exception& e) {
+        std::cerr<<"ERROR: "<<e.what()<<'\n';
+        auto detected=build_guard::detectSteamGamePath();
+        if(!detected.empty()) {
+            auto rep=build_guard::inspectExecutable(detected,build_guard::defaultStateFolder());
+            if(!rep.usable()) {
+                std::cerr<<"Wykryto niezgodna wersje th06nc.exe! Otworz studio.bat -> Diagnostyka wersji gry.\n";
+            }
+        }
+        return 1;
+    }
 }

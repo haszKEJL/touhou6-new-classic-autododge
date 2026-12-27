@@ -4,7 +4,7 @@
 #include <optional>
 
 namespace prediction {
-inline constexpr int maxFrames=36;
+inline constexpr int maxFrames=50;
 struct Path {
     std::array<Vec,maxFrames+1> points{};
     int count=0, safeFrames=0;

@@ -1,28 +1,115 @@
-Scarlet Assist 1.7.1
+Scarlet Assist - Analyzer 3.0.0
 Author: haszKEJL
+
+Szybki start (PL)
+
+1. Zamknij grę przed aktualizacją. Wypakuj cały ZIP do osobnego folderu.
+2. Uruchom th06nc.exe, potem run.bat. Wróć do gry.
+3. Insert otwiera lub zamyka menu. Wybierz Settings > Language > PL.
+   Przed edycją pauzuj grę. Otwarte menu wstrzymuje tylko automatykę.
+4. W Widok > Hitboxy zaznacz wrogów lub zaklęcia i zamknij menu.
+   Zielony obrys pokazuje cel dla strzałów, czerwony groźny kontakt.
+   Różowe pociski i lasery są aktywne. Żółte dopiero się pojawiają.
+   Obie opcje działają bez F5. Program pamięta je po ponownym uruchomieniu.
+5. W Gra > Funkcje wybierz Priorytet wyniku, aby móc włączyć RAGE.
+   Tryb 1CC stawia uniki przed zbieraniem i blokuje automatyczne bomby
+   podczas działania Autoplay. Żaden tryb nie gwarantuje gry bez trafień.
+6. Domyślne klawisze to F5 Autoplay, F6 autobomba, F7 zbieranie, F8 unik.
+   F9 wyłącza wszystkie cztery funkcje oraz obie warstwy hitboxów.
+7. Uruchom studio.bat (Scarlet Studio), aby odtwarzać pliki czarnej skrzynki
+   death_*.txt klatka po klatce, analizować i porównywać powtórki th6_*.rpy
+   oraz sprawdzać zgodność th06nc.exe po aktualizacjach na Steamie.
+
+8. W Replay Edit kliknij Otwórz A... i wybierz planszę. Spacja uruchamia
+   odtwarzanie. Podgląd .rpy szacuje pozycje na podstawie klawiszy.
+   Żeby zobaczyć pociski, nagraj planszę w Na żywo > Nagraj .srec.
+9. W Insert > Widok > Trasa znajdziesz Przeładuj trasy, Sufler kierunku
+   oraz osobne opcje przewijania dialogów i zakończenia z napisami.
+   Sufler wyłącza automatykę. Strzałka podpowiada kierunek, kółko oznacza
+   pozostanie w miejscu. F9 wyłącza też suflera i przewijanie.
+10. Aby grać w tle, ustaw F5 jako przełącznik i zaznacz w Gra > Funkcje
+    opcję Autoplay w tle. Zamknij menu i włącz F5. Nie minimalizuj gry.
+    W Studio > Trening > Autoplay w tle sprawdzisz liczbę trafień i luk
+    w odczycie klatek. W Trening znajdziesz też Scenariusze, Porównaj
+    silniki oraz TAS Optimizer. Szczegóły w rozdziale 9 pliku STUDIO_PL.txt.
+
+11. W Insert > Widok > Trasa > Asysta + wybierz opcje.
+    Boss DPS Priority kieruje Autoplay pod przewidywaną pozycję bossa.
+    Anti-Jitter ogranicza zmiany kierunku. Unik zachowuje pierwszeństwo.
+    Safe Zone zaznacza na zielono miejsca z zapasem na 8 klatek.
+    Danger Meter ocenia ryzyko pozostania w miejscu przez 12 klatek.
+    Żółty oznacza ostrzeżenie, czerwony duże zagrożenie. Prognoza nie
+    obejmuje nowych, jeszcze niewidocznych pocisków.
+12. Auto Restart w Spell Practice potwierdza ponowienie po nieudanej
+    próbie, gdy gra pokazuje wynik i zaznacza ponowienie. Auto Continue
+    wybiera Tak po przegranej w zwykłej grze i zużywa kontynuację.
+    Zostaw tę opcję wyłączoną przy grze na jedno podejście (1CC).
+    Obie opcje są domyślnie wyłączone. Wymagają rozpoznanej wersji gry,
+    dostępnego sterowania w grze, zamkniętego menu i wyłączonego suflera.
+    F9 zatrzymuje automaty. W Studio opis nowych narzędzi znajdziesz
+    w rozdziale 11 pliku STUDIO_PL.txt.
+
+13. Asysta + > HUD / REC otwiera ducha, licznik kolizji, pasek statystyk,
+    nagrywanie i restart. Wybrany restart może zakończyć rozgrywkę bez
+    zapisania powtórki. Auto REC pozostaje aktywne przy kolejnych
+    uruchomieniach. Zobacz rozdział 12 w STUDIO_PL.txt.
+
+Quick start (EN)
 
 1. Extract the full ZIP.
 2. Start Touhou 6 New Classic (th06nc.exe).
 3. Run run.bat, then return to the game.
-4. Insert opens the menu. Select ENG, PL or RU in the language selector.
+4. Insert opens the menu. Choose ENG, PL or RU under Settings > Language.
+
+5. Launch studio.bat or choose Scarlet Studio from the Insert menu.
+   Replay Edit estimates movement from inputs. Use Live to record an .srec
+   of one stage for object positions. Takeover is a Studio simulation.
+   Edits are saved as separate files. The game may reject or desync them.
+   Silent board clips require FFmpeg. See STUDIO_PL.txt for the Polish guide.
+   Experimental Background Autoplay (windowed, beta) lives under Gameplay
+   > Features: keep F5 in Toggle mode and the game window unminimized.
+   Under View, open the route page for manual direction hints, separate
+   dialogue and ending fast-forward switches, and reloading Extra routes.
+   Training includes background statistics, custom scenarios, a comparison
+   between two engines and multi-threaded TAS with a ghost preview.
 
 F5 autoplay / F6 autobomb / F7 collection / F8 dodge / F9 disable all.
-All features start OFF. Each supports custom keys and Toggle/Hold mode.
+Automation starts OFF. Change shortcuts and Toggle/Hold under Gameplay > Key bindings.
+Visuals > Hitboxes has separate enemy and spell layers. Hide the menu to see them.
+Green targets can be shot. Red outlines show body contact. Pink bullets and lasers
+are active. Yellow outlines are warnings. Both layers work without F5 and are saved.
+F9 turns both layers off and saves that choice.
+F5 automatically builds toward 128 power, including after a hit. It aims at
+escaping enemies and picks up red P while firing or changing lanes.
+This works with or without Score priority. Leave F6 off to play without bombs.
+Check Humanizer for steadier movement and fewer abrupt turns. This option is saved separately. F5 starts Autoplay with the default binding.
+Laevateinn and Maze of Love keep dedicated routes (in Score priority + RAGE, Maze shoots straight from below to kill faster).
 Autobomb attempts X when no safe escape is predicted. The game handles bomb stock.
-For dodge on Shift: select Hold, assign Shift, enable Armed, close the panel.
-Show planned movement: optional route preview in the Insert menu, saved automatically.
-Cyan: route, purple ring: goal, red: no safe route. Autoplay predicts up to 36 frames.
-Score priority: optional checkbox in Autoplay. Collects points and other items,
-uses safe top collection, and stays high until attracted point items arrive.
-The preference is saved; enabling it does not start Autoplay by itself.
+For dodge on Shift, select Hold and assign Shift. Check Auto dodge under
+Gameplay > Features, close the panel and hold Shift.
+Visuals > Route shows the optional movement preview. Its setting is saved.
+Cyan: route, purple ring: goal, red: no safe route. Autoplay predicts up to 50 frames (and probes exits up to 60 frames).
+Check Score priority in Autoplay to collect blue items high on the screen.
+With Score priority on, enable RAGE for more aggressive collection and focused
+fire under the boss. Both RAGE and 1CC temporarily override Humanizer.
+1CC blocks F6 while Autoplay is active. It gives frozen bullets extra space,
+avoids detours for ordinary drops during boss fights and allows more time to escape.
+Autoplay retreats away from arriving bosses during dialogue before advancing text.
+The bot can skip a low pickup to save a larger batch. At full power, it favors graze when
+similar routes have room to spare. Special card routes still take priority.
+Press F5 to start Autoplay. Check the difficulty in the Info column.
+The bot looks for gaps in moving waves and holds high for full-value points.
+During boss spells it keeps firing instead of chasing ordinary distant drops.
 The panel pauses automation, NOT the game. Pause a stage before editing settings.
 Restart the game after replacing the DLL.
 
 New Classic x64 is supported through verified layouts or unique code signatures.
 If an update changes or duplicates a required signature, the launcher stops safely
-and that build needs validation. The original 2002 game is not supported.
+and that build needs validation. Run studio.bat (Scarlet Studio) to inspect
+death_*.txt black-box frames, analyze/compare .rpy replays, or run build-guard
+regression checks on th06nc.exe. The original 2002 game is not supported.
 Use default game controls and the same privilege level for game and launcher.
-Extra-stage strategies are experimental; hits and failed runs are possible.
+No route guarantees a hit-free run or every kill. Extra strategies are experimental.
 
 Source: https://github.com/haszKEJL/touhou6-new-classic-autododge
 Built with C++20, Win32, DirectX 11, Dear ImGui and MinHook.

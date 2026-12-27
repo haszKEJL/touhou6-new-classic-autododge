@@ -6,11 +6,26 @@ template<class Require> void extraTests(Require require) {
     for(const auto& profile:extraProfiles) {
         ExtraStrategy strategy;
         auto goal=strategy.update(profile.key,100,p,{},{},boss);
-        require(goal && strategy.card==profile.card,"Each of thirteen script keys selects its own strategy");
-        require(goal->x>=16 && goal->x<=368 && goal->y>=20 && goal->y<=420,"Every card waypoint stays inside playfield");
+        require(goal && strategy.card==profile.card,"Each known Extra key selects its own strategy");
+        require(goal->x>=(profile.card==ExtraCard::Laevateinn ? 8:16) && goal->x<=368 && goal->y>=(profile.card==ExtraCard::Laevateinn ? 16:20) && goal->y<=420,"Every card waypoint stays inside playfield");
     }
     require(!extraProfile("ST_ECLDATA6_SUB36_0"),"Other stages cannot accidentally select Extra strategies");
     require(!extraProfile("ST_ECLDATA7_SUB99_0"),"Unknown card uses general planner rather than guessed script");
+    {
+        ExtraStrategy end;
+        constexpr auto wing="ST_ECLDATA7_EXEX1_0";
+        auto g=end.update(wing,300,p,{{{192,300},{0,3},3}}, {},boss,true,true);
+        require(g && end.finale() && end.evadeSide && g->x!=192,"Wing moves away from an incoming aimed stream");
+        int side=end.evadeSide;
+        end.update(wing,305,p,{}, {},boss,true,true);
+        require(side==end.evadeSide,"Wing holds the chosen flank between samples");
+        g=end.update(wing,318,p,{}, {},boss,true,true);
+        require(!end.evadeSide && g->x==192,"Wing returns to the boss lane in a gap");
+        g=end.update("ST_ECLDATA7_EXEX2_0",319,p,{{{165,354},{},3}}, {},boss,true,true);
+        require(g && g->x>192,"Bloodstain avoids nearby stationary trails before they move");
+        g=end.update("ST_ECLDATA7_EXEX3_0",330,p,std::vector<Bullet>(3,{{192,390},{0,1},2}),{},boss,true,true);
+        require(g && !end.evadeSide && g->x==192 && g->y<320,"Heart clears stale side and ascends above bottom crystals");
+    }
     ExtraStrategy laev;
     auto goal=laev.update("ST_ECLDATA7_SUB36_0",100,p,{},{},boss);
     require(goal && goal->x==192 && goal->y>96,"Laevateinn opens below boss instead of entering first swing");
@@ -147,6 +162,39 @@ template<class Require> void extraTests(Require require) {
     goal=recordedSwing.update("ST_ECLDATA7_SUB36_0",2,{348,24},{},{observed},movingBoss);
     require(goal->y>movingBoss[0].p.y && recordedSwing.phase==4,
         "Recorded returning sword triggers descent while still warning");
+    // NC card 122, frame 1376. Position and geometry from the saved game
+    // state, movement estimated from the boss and consecutive trail origins.
+    Laser vertical{{123.955f,47.3877f},{-3.95459f,.112347f},1.5708f,0,32,400,368,0,24,1,45,60,800};
+    Laser ray{{127.996f,47.2728f},{},1.5708f,0,32,420,388,0,12,1,1,1,6};
+    auto sweepBoss=boss; sweepBoss[0].p=vertical.origin;
+    ExtraStrategy missedCorner;
+    goal=missedCorner.update("ST_ECLDATA7_SUB36_0",1376,{315,24},{},{vertical,ray},sweepBoss);
+    require(missedCorner.phase==3 && goal->y<=24 && goal->y>=16,"Recover missed corner from a left-moving vertical blade");
+    goal=missedCorner.update("ST_ECLDATA7_SUB36_0",1410,{315,24},{},{observed},movingBoss);
+    require(missedCorner.phase==4 && goal->y>100,"Descend after recovering the return leg");
+    ExtraStrategy late;
+    goal=late.update("ST_ECLDATA7_SUB36_0",1410,{315,24},{},{observed},movingBoss);
+    require(late.phase==4 && goal->y>100,"Joining during a returning turn does not require the rightmost boss sample");
+    goal=late.update("ST_ECLDATA7_SUB36_0",100,{192,365},{},{},boss);
+    require(late.phase==0 && !late.swordOpeningDone,"Retry clears the previous sword cycle");
+    // Tilt the same sword so that the last 20 units fall on the playfield.
+    vertical.angle=ray.angle=1.f;
+    vertical.drift={-2,0};
+    Vec tip{vertical.origin.x-24+416*std::cos(1.f),vertical.origin.y+416*std::sin(1.f)};
+    require(navigation::Forecast({},{vertical,ray},true).clearance(tip,tip,12,1.25f)<0 &&
+            navigation::Forecast({},{vertical,ray},false).clearance(tip,tip,12,1.25f)>0,
+            "Laevateinn uses the longer child ray for predicted hits beyond the sword tip");
+    ray.phase=0; ray.timer=0;
+    require(navigation::Forecast({},{vertical,ray},true).clearance(tip,tip,12,1.25f)<0,
+            "A newly spawned short warning forecasts its upcoming trail");
+    Bullet row{{363.78f,40},{-.9f,0},2,30};
+    Vec crossing{327.78f,40};
+    require(navigation::Forecast({row},{},true).clearance(crossing,crossing,30,1.25f)<0 &&
+            navigation::Forecast({row},{},false).clearance(crossing,crossing,30,1.25f)>0,
+            "Accelerating horizontal rows arrive before the constant-speed forecast");
+    require(std::abs(navigation::predictRow({{10,40},{2.1f,0},2,90},20).v.x-2.22f)<.001f &&
+            navigation::predictRow({{10,40},{-.3f,0},2,10},20).v.x==-.3f,
+            "Respect top speed and avoid accelerating the slow initial drift");
     ExtraStrategy travel;
     travel.update("ST_ECLDATA7_SUB36_0",1,{36,24},{},{},boss);
     Laser opening=parent; opening.turn=.0392699f; opening.angle=.5f;
@@ -162,4 +210,89 @@ template<class Require> void extraTests(Require require) {
     require(reversal.phase==1,"Maze reverses when emission resumes after a genuine pause");
     reversal.update("ST_ECLDATA7_SUB48_0",30,{192,310},emitted,{},centered);
     require(reversal.phase==1,"Repeated memory polls cannot reverse Maze twice");
+    // Maze of Love in Score priority + RAGE disables orbiting and fights below the boss.
+    ExtraStrategy mazeRage;
+    goal=mazeRage.update("ST_ECLDATA7_SUB48_0",1,{192,310},emitted,{},centered,true,true);
+    require(goal && goal->x==192 && goal->y>=360 && goal->y<=385 && !mazeRage.orbitLane(),
+        "Maze of Love in RAGE shoots straight from below without orbiting");
+    // Turning RAGE off restores orbit mode on the same card.
+    goal=mazeRage.update("ST_ECLDATA7_SUB48_0",2,{192,310},emitted,{},centered,false,false);
+    require(mazeRage.orbitLane().has_value(),"Maze of Love keeps orbiting when RAGE is off");
+    // Laevateinn recovers from mid-cycle vertical sweep at boss.y<70 (th6_08.rpy regression).
+    ExtraStrategy laevMid;
+    auto lowBoss=boss; lowBoss[0].p={315.f,47.f};
+    Laser vertLow=vertical; vertLow.origin={315.f,47.f}; vertLow.drift={-3.6f,0}; vertLow.angle=1.5707963f; vertLow.phase=1;
+    goal=laevMid.update("ST_ECLDATA7_SUB36_0",1,{192,400},{},{vertLow},lowBoss,true,true);
+    require(laevMid.phase==1 && goal->x==20 && goal->y==24,"Laevateinn escapes mid-cycle vertical blade to y=24 instead of camping at boss.y+100");
+    // While already safely above (y=24) during the left-moving return, ride ahead/left of boss.
+    ExtraStrategy laevTop;
+    goal=laevTop.update("ST_ECLDATA7_SUB36_0",1,{348,24},{},{vertLow},lowBoss,true,true);
+    require(laevTop.phase==3 && goal->x<lowBoss[0].p.x && goal->y<=24 && goal->y>=16,"Laevateinn crosses above the left-moving vertical blade before CCW return");
+    // 1CC relaxes edge penalty when an Extra route intentionally targets y=24.
+    auto topRoute=navigation::choose({192,36},4,2,1.25f,navigation::Forecast({},{},false,{192,36},true),
+        {192,24},{0,-1},false,false,{},.22f,std::nullopt,false,nullptr,nullptr,nullptr,true,false,false,nullptr,false,true,true);
+    require(topRoute.direction.y<0,"1CC climbs to Laevateinn safe upper lane y=24 when target is near top edge");
+    // Extra bottom-DPS cards align/focus under RAGE while survival cards do not.
+    AutoPilot extraBot;
+    State xs{}; xs.player={192,375}; xs.fast=4; xs.slow=2; xs.radius=1.25f; xs.difficulty=4;
+    xs.power=128; xs.active=true; xs.dialogue=false; xs.scene=2; xs.spell=120; xs.spellState=1;
+    xs.spellKey="ST_ECLDATA7_SUB48_0";
+    xs.enemies=centered;
+    auto mazeDec=extraBot.decide(xs,{},0.0,true,false,false,false,true,true);
+    require(extraBot.intent.objective==Objective::Extra && !extraBot.extra.orbitLane() && mazeDec.focus,
+        "Autoplay focuses below Flandre on Maze of Love in Score priority + RAGE");
+    xs.spellKey="ST_ECLDATA7_SUB36_0"; xs.enemies=lowBoss; xs.lasers={vertLow};
+    extraBot.decide(xs,{},0.1,true,false,false,false,true,true);
+    require(extraBot.intent.objective==Objective::Extra && extraBot.extra.phase==1 && extraBot.intent.target->y==24,
+        "Autoplay executes Laevateinn upper-lane recovery in RAGE + 1CC");
+    // Phase 4 CCW return emits a guideOnly 50-frame drop/right curve so the beam sees y=202 clearance.
+    ExtraStrategy laevDrop;
+    auto ccwBoss=boss; ccwBoss[0].p={140.f,68.f}; ccwBoss[0].v={1.3f,.3f};
+    Laser ccwSword=parent; ccwSword.origin=ccwBoss[0].p; ccwSword.angle=-1.8f; ccwSword.turn=-.0392699f; ccwSword.phase=0; ccwSword.timer=35;
+    laevDrop.update("ST_ECLDATA7_SUB36_0",739,{26,90},{},{ccwSword},ccwBoss,true,true);
+    laevDrop.phase=4;
+    goal=laevDrop.update("ST_ECLDATA7_SUB36_0",740,{26,90},{},{ccwSword},ccwBoss,true,true);
+    auto laevLane=laevDrop.orbitLane();
+    require(laevDrop.phase==4 && laevLane && laevLane->timed && laevLane->guideOnly &&
+            laevLane->waypoints[0].y>180.f && laevLane->waypoints.back().x>100.f,
+        "Laevateinn phase 4 guides straight down the left flank before turning right at y=202");
+    // Phase 4 CCW return commits cleanly to a 32-frame clear left-flank drop for Reimu.
+    AutoPilot dropBot;
+    State ds{}; ds.player={20,108}; ds.fast=4; ds.slow=2; ds.radius=1.25f; ds.difficulty=4;
+    ds.power=128; ds.active=true; ds.dialogue=false; ds.scene=2; ds.spell=122; ds.spellState=1;
+    ds.spellKey="ST_ECLDATA7_SUB36_0"; ds.enemies=ccwBoss; ds.lasers={ccwSword};
+    dropBot.extra.update(ds.spellKey,739,ds.player,{},ds.lasers,ds.enemies,true,true);
+    dropBot.extra.phase=4;
+    auto dropDec=dropBot.decide(ds,{},0.0,true,false,false,true,true,true);
+    require(dropDec.direction.y>0 && !dropDec.focus && dropDec.safeFrames>=32 && dropDec.path.count>=33,
+        "Autoplay commits fast straight drop in Laevateinn phase 4 when 32 frames stay clear");
+    auto forcedDrop=dropBot.decide(ds,{},0.1,true,false,true,false,true,true);
+    require(forcedDrop.focus,"Physical Shift still overrides Laevateinn fast drop commitment");
+    // Phase 3 keeps y=16 when Flandre flies at y<60 (above her ContactBox top ~21.3).
+    ExtraStrategy laevHigh;
+    auto highBoss=boss; highBoss[0].p={384.f,40.f};
+    laevHigh.update("ST_ECLDATA7_SUB36_0",599,{348,24},{},{},highBoss,true,true);
+    laevHigh.phase=3;
+    goal=laevHigh.update("ST_ECLDATA7_SUB36_0",600,{348,24},{},{},highBoss,true,true);
+    require(goal && goal->y==16,"Laevateinn targets y=16 above Flandre's real ContactBox during phase 2/3");
+    // Re-aiming knife scales uncertaintyPad upward with frame count in 1CC.
+    Bullet reaim{{192,200},{0,4},4,0,1,0x0080u};
+    reaim.speed=4; reaim.curSpeed=4; reaim.angle=1.5707963f; reaim.exInterval=5; reaim.exLimit=2;
+    navigation::Forecast reaimFC({reaim},{},false,{260,365},true);
+    require(reaimFC.frames[10].bullets[0].uncertaintyPad>0.f &&
+            reaimFC.frames[30].bullets[0].uncertaintyPad>reaimFC.frames[10].bullets[0].uncertaintyPad &&
+            reaimFC.frames[59].bullets[0].uncertaintyPad<=5.f,
+        "1CC scales uncertaintyPad on re-aiming bullets over time up to 5px");
+    // Shift focus hysteresis prefers retaining previousFocus on near-ties.
+    navigation::Forecast openFC({},{},false,{192,350},false);
+    auto keepFocus=navigation::choose({192,350},4,2,1.25f,openFC,{192,350},{},false,false,{},.22f,std::nullopt,false,nullptr,nullptr,nullptr,false,false,false,nullptr,false,false,false,true,false);
+    require(keepFocus.focus,"Focus hysteresis keeps Shift on a stationary tie");
+    // Phase 1 stays on the left wall when boss.x<40 and does not hijack into phase 3 while escaping on the left.
+    ExtraStrategy laevLeft;
+    auto leftBoss=boss; leftBoss[0].p={18.f,40.f};
+    Laser leftVert=vertical; leftVert.origin={18.f,40.f}; leftVert.drift={-1.f,0}; leftVert.phase=1;
+    laevLeft.update("ST_ECLDATA7_SUB36_0",159,{8,90},{},{leftVert},leftBoss,true,true);
+    laevLeft.phase=1;
+    goal=laevLeft.update("ST_ECLDATA7_SUB36_0",160,{8,90},{},{leftVert},leftBoss,true,true);
+    require(laevLeft.phase==1 && goal && goal->x==8.f,"Laevateinn phase 1 stays safely at x=8 instead of crossing x=18 blade");
 }

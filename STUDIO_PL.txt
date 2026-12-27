@@ -1,0 +1,456 @@
+SCARLET STUDIO - ANALYZER 3.0.0
+Przewijanie, edycja, biblioteka i trening
+
+Uruchom studio.bat albo wybierz Scarlet Studio w menu gry pod Insert.
+Jeśli masz już zapisaną powtórkę, możesz zacząć bez włączania gry.
+Nowości Analyzer opisuje rozdział 12. Własny trening
+uruchomisz od razu w Trening > Scenariusze, nawet bez powtórki.
+
+
+1. Znajdź interesujący moment
+
+   Wybierz Replay Edit > Otwórz A... i wskaż plik th6_*.rpy.
+   Z listy obok przycisków wybierz planszę. Przesuń suwak albo wpisz
+   numer klatki w polu obok tempa. Przy 60 klatkach na sekundę różnica
+   120 klatek odpowiada dwóm sekundom.
+
+   Spacja                  odtwarzanie lub pauza
+   Strzałka w lewo/prawo   jedna klatka wstecz lub do przodu
+   Shift i strzałka        skok o 10 klatek
+   Home / End              początek lub koniec planszy
+   Lista tempa             0.25x, 0.5x, 1x, 2x albo 4x
+
+   W Ruch i zdarzenia kliknij zdarzenie albo przycisk -2 s obok niego.
+   Znak ? oznacza przypuszczenie na podstawie przerwy w sterowaniu.
+   Bomb X oznacza wciśnięcie klawisza, bez potwierdzenia użycia bomby.
+   Wykres dzieli planszę na 30-sekundowe bloki. Najedź na blok, żeby
+   odczytać wartości. Kliknij go, żeby przejść do początku fragmentu.
+
+   Pad pod planszą pokazuje strzałki, Z, X oraz Shift. APM liczy nowe
+   wciśnięcia na minutę. Zwroty obejmują szybkie zmiany kierunku na
+   przeciwny w ciągu maksymalnie dwóch klatek. Podgląd obejmuje do 60 s.
+   Analizator powtórek pokazuje też dane dla plansz i całego biegu.
+
+
+2. Zobacz pociski, lasery i karty
+
+   Z samego .rpy Studio zna sterowanie. SIM oznacza trasę oszacowaną
+   na podstawie klawiszy. REC oznacza pozycję z nagrania obiektów.
+   SIM + REC łączy symulowaną pozycję z nagranymi zagrożeniami.
+
+   a) Uruchom th06nc.exe i przygotuj powtórkę w menu gry.
+   b) W Studio wybierz tę samą planszę w Replay Edit. Wejdź w Karty
+      i duch > Nagraj z gry... lub w Na żywo i ustaw numer planszy.
+   c) Kliknij Nagraj .srec przed rozpoczęciem planszy. Odtwórz ją w grze.
+      Samo Połącz włącza podgląd bez pliku. Zatrzymaj kończy połączenie.
+   d) Po nagraniu wybierz Dołącz do A. Nagraj osobno każdą kolejną planszę.
+      Jeśli licznik zgubił klatki, Studio zaznaczy niepełne fragmenty.
+   e) W Karty i duch możesz też użyć Nagranie A i wskazać .srec,
+      death_*.txt lub ślad TXT. Dla kilku podejść wybierz właściwe z listy.
+      Studio domyślnie wybiera najdłuższe podejście.
+   f) Sprawdź, czy początek ruchu pasuje do nagrania. Korektę w klatkach
+      wpisz w Przesunięcie. Przycisk Pierwsza = kursor ustawia początek
+      nagrania na aktualnej klatce osi.
+
+   Na żywo pokazuje ostatnie 20 sekund bieżącej planszy. Użyj suwaka,
+   przycisku -2 s lub Spacji, żeby zatrzymać podgląd. Nagrywanie trwa
+   niezależnie. Strzałki przechodzą między dostępnymi próbkami.
+   Kliknij Wróć na żywo, aby wrócić do bieżącej klatki. Bufor do A
+   podłącza zatrzymany fragment do wybranej planszy i otwiera narzędzia
+   przejęcia. Zastępuje wcześniejsze podłączenie A tylko w pamięci Studio.
+
+   W Karty i duch kliknięcie karty lub fazy zaznacza jej zakres.
+   Studio rozpoznaje zmiany numeru karty, dialogu i dostępnej fazy.
+   Liczba trafień wynika ze zmian stanu gracza. Gwiazdka oznacza
+   niepełny zapis, np. początek nagrania w środku karty. Brakujące
+   klatki mogą ukryć część zdarzeń.
+
+   Do porównania wybierz Porównaj B... i powtórkę z tą samą planszą.
+   Włącz Duch B. Fioletowa trasa B również może korzystać z własnego
+   zapisu przez Nagranie B. Obie trasy korzystają z tej samej osi czasu.
+   W zakładce Na żywo możesz włączyć Pad z A i Duch B dla tej planszy.
+
+   Hitboxy pokazują obszary trafienia. POC zaznacza linię zbierania
+   na Y = 128. Najedź na planszę, żeby zobaczyć współrzędne i odstęp
+   od najbliższego zagrożenia. Ryzyko +18 f pokazuje przewidywany ruch
+   zagrożeń przez 18 klatek. Bot 1CC porównuje pad A z decyzją bota.
+
+
+3. Edytuj wejścia i zapisz kopię
+
+   Otwórz Edycja. Na osi Piano roll każdy klawisz ma swój wiersz.
+   Przeciągnij lewym przyciskiem po pustym miejscu, aby dodać pasek.
+   Przeciągnij środek paska, żeby go przesunąć, lub krawędź, żeby
+   go skrócić albo wydłużyć. Prawy przycisk usuwa pasek.
+
+   Zaznacz zakres, przeciągając z Shiftem, albo ustaw Od i Do.
+   Obie granice należą do zaznaczenia. Ctrl+C kopiuje, Ctrl+V wkleja
+   od kursora. Ctrl+Z cofa edycję klawiszy, Ctrl+Y ponawia.
+
+   Dialog 0x303 usuwa impulsy dialogowe z zaznaczenia. Usuń bomby
+   czyści wciśnięcia X. Wygładź zygzaki usuwa jednoklatkowe odbicia.
+   Wyczyść pad usuwa sterowanie w całym zaznaczonym zakresie.
+   Nazwa gracza może mieć do 8 znaków ASCII. Data ma postać MM/DD/RR.
+
+   Zapisz kopię .rpy tworzy nowy plik z końcówką _edit.rpy.
+   Tylko plansza tworzy osobny plik z całą wybraną planszą.
+   Jeśli nazwa jest zajęta, Studio dobierze kolejną. Kliknięcie
+   komunikatu z lokalizacją kopiuje ścieżkę do schowka.
+
+   Studio zachowuje wersję 0x010f lub 0x0200, znacznik 9999999 oraz
+   przelicza 32-bitową sumę kontrolną T6RP w bajtach 0x0C..0x0F
+   (0x2f10a329 + suma bajtów od 0x12 po odszyfrowaniu, zgodną z th06nc.exe).
+   Przed zapisem ponownie odczytuje zakodowane wejścia i sprawdza sumę.
+   Zmiana ruchu lub strzału może nadal zmienić dalszy przebieg walki
+   i rozjechać powtórkę. Zachowaj oryginał.
+
+
+4. Wypróbuj inny unik i zapisz gałąź
+
+   Zatrzymaj odtwarzanie np. 2 s przed trafieniem. Wybierz Przejęcie
+   i gałęzie > Zagraj stąd. Użyj strzałek, Z, X i Shift. Spacja lub
+   Stop kończy próbę. Puść bota stąd wymaga zapisu obiektów A i kończy
+   próbę, jeśli zabraknie kolejnej klatki.
+
+   Przejęcie działa w Studio. Gra pozostaje w swoim bieżącym stanie.
+   Studio wpisuje nowe klawisze w czasie próby. Przeciwnicy i pociski
+   poruszają się jak w nagraniu. Symulacja kontaktu pomija działanie
+   bomb i nietykalność. Po zmianie ruchu pozycja jest szacowana.
+
+   Wybierz Zapisz gałąź .rpy. Wróć do oryginału lub dowolnej gałęzi,
+   by spróbować innego ruchu. Powtórne otwarcie oryginału wczyta drzewo.
+   Studio nie wylicza nowego wyniku. Kopia dziedziczy go z oryginału.
+   Dołącz wynik przyjmie osobną powtórkę ze zgodnymi wejściami,
+   postacią, trybem, planszami i ziarnem losowania oraz nowym wynikiem.
+
+
+5. Wyeksportuj klip
+
+   Ustaw zakres Od i Do, użyj 10 s wstecz lub zaznacz kartę.
+   Włącz potrzebne warstwy i otwórz Klip. Wybierz MP4 (60 klatek/s)
+   lub GIF (30 klatek/s). Klip pokazuje planszę Studio z padem
+   w rozmiarze 384 x 496, bez obrazu ani dźwięku z gry.
+   Eksport wymaga ffmpeg.exe obok scarlet_studio.exe lub w PATH.
+   Do MP4 potrzebny jest kodek libx264. ZIP nie zawiera FFmpeg.
+
+
+6. Diagnoza i trening
+
+   W Czarnej skrzynce otwórz plik death_*.txt lub ślad TXT.
+   Pierwsze safeFrames = 0 szuka pierwszego momentu, w którym bot
+   nie znalazł bezpiecznego ruchu. Przyciski Faza przechodzą między
+   fragmentami nagrania. Pokaż trafienie zaznacza na czerwono najbardziej
+   prawdopodobne źródło kontaktu i podaje prędkość oraz flagi.
+   Gra nie podaje w tych zapisach identyfikatora obiektu, który trafił
+   gracza. Przy kilku bliskich obiektach wskazanie może być niejednoznaczne.
+
+   Na żywo pozwala sprawdzić pola player, bullets, lasers, enemies
+   i spellId. Monitor tylko odczytuje dane gry. Zaznacz MP4 po trafieniu
+   (10 s), aby po wykrytym trafieniu Studio automatycznie wyeksportowało
+   ostatnie 10 s z bufora do ReplayEdit\Clips (wymaga FFmpeg). W Diagnostyce
+   wersji gry rozwiń overlay.log, aby zobaczyć ostatnie wpisy.
+
+   W Trening wybierz liczbę układów i długość próby. Symulator porównuje
+   16 zestawów marginesu i wagi skrętu. Domyślne 16 układów daje 256 prób.
+   Model bossa używa generowanych salw. Możesz zamiast tego wybrać
+   ostatnie fragmenty do 20 plików death_*.txt, otwarty ślad albo
+   zaznaczenie A z podłączonym nagraniem. Wynik pokazuje, ile prób
+   zakończyło się bez kontaktu. Użyj w edytorze stosuje ustawienia
+   wyłącznie w Studio. Domyślne przywraca wartości początkowe.
+
+
+7. Trasy Extra i filtr w grze
+
+   Uruchom grę i run.bat. Przed zmianami wstrzymaj rozgrywkę.
+   Insert otwiera menu. W Widok > Trasa > Trasy i strefy Extra
+   wybierz kartę. Kliknij na mapie do 32 punktów i ustaw promień strefy.
+   Możesz też kliknąć Nagrywaj, zamknąć menu i przejść odcinek tej karty.
+   Po powrocie kliknij Zapisz. Nagrywanie dopisuje punkty do trasy.
+   Zaznacz Używaj, aby bot uwzględnił trasę podczas uników.
+   Punkty są wskazówką i nie dają gwarancji bezpiecznego przejścia.
+
+   W Widok > Hitboxy włącz hitboxy zaklęć i Tylko groźne.
+   Ustaw promień od 12 do 320 pikseli i zamknij menu.
+   Filtr ogranicza widok do pobliskich aktywnych pocisków i laserów.
+
+
+8. Studio i Autoplay w tle
+
+   Odtwarzanie, widok i projekt (Replay Edit > Projekt):
+   - Pętla A-B: zaznacz Pętla A-B, aby ciągle odtwarzać zakres Od..Do.
+   - Zakładki: wpisz notatkę, wybierz jeden z 4 kolorów i kliknij Dodaj
+     zakładkę. Trójkątne znaczniki pojawiają się na osi przewijania.
+   - Autozapis: niezapisane zmiany są zapisywane co 4 s jako autosave.rpy.
+     Przycisk Odzyskaj autozapis w zakładce Projekt przywraca stan.
+   - Przeciąganie plików: upuść .rpy (Replay Edit A), .srec (nagranie
+     pasującej planszy A) lub .txt (Czarna skrzynka) na okno Studio.
+   - Pełny ekran i Kino: F11 powiększa podgląd planszy na cały ekran,
+     Kino ukrywa panele i zostawia krótki pasek stanu. Esc wychodzi.
+   - Zoom 1x..8x: kółko myszy przybliża miejsce kursora, lewy przycisk
+     przesuwa planszę, przycisk 1x resetuje widok.
+   - PNG: przycisk PNG zapisuje bieżącą planszę z wybranymi warstwami,
+     kolorami, trasą bota i padem do ReplayEdit\PNG.
+   - Najbliższy pocisk: przy podłączonym nagraniu pod planszą widać
+     minimalną odległość od aktywnego pocisku w pikselach.
+   - Kolory i profile: w Projekt ustaw osobne kolory dla pocisków,
+     laserów i wrogów, szerokość podglądu, układ skrótów (Strzałki /
+     Spacja albo J / L / K) oraz zapisz lub wczytaj Profil 1..3.
+   - Historia klawiszy: lista ostatnich 100 operacji pozwala jednym
+     kliknięciem cofnąć lub ponowić zmiany do wybranego kroku.
+   - Podział A/B: porównuj powtórkę A i B obok siebie na jednej osi.
+   - Synchronizacja i rozjazd: w Karty i duch kliknij Synchronizuj A
+     (szuka przesunięcia +-600 klatek; działa też przy podłączaniu).
+     Przycisk Możliwy rozjazd skacze do pierwszej z 3 kolejnych klatek
+     odchylenia pozycji (>0.8 px).
+
+   Biblioteka (zakładka Biblioteka):
+   - Miniatury trasy, wyszukiwarka (plik, gracz, data), sortowanie
+     (Najnowsze, Wynik, Ocena, Najmniej trafień), ulubione i oceny 0..5.
+   - Wykresy postępu (Punkty, Miss ~, Bomby wg daty zapisu pliku) oraz
+     zestawienie pełnych kart z nagrań SREC ukończonych bez trafienia.
+   - Zbiorcza mapa najczęstszych śmierci z plików death_*.txt (siatka
+     12x14) oraz lista Trafienia z zapasem bomb (klik otwiera plik
+     w Czarnej skrzynce).
+
+   Autoplay w tle (okno, beta):
+   - W menu gry (Insert > Gra > Funkcje) zaznacz Autoplay w tle
+     (okno, beta). Ustaw F5 jako przełącznik (nie przytrzymuj).
+   - Zostaw okno th06nc.exe otwarte bez minimalizacji. Tryb
+     przekierowuje odczyt klawiatury bezpośrednio w DirectInput
+     (GetDeviceState) i GetKeyboardState, bez PostMessageW i SendInput,
+     więc bot może działać, gdy przeglądasz inne okna.
+   - Opcja nie zapisuje się między sesjami. Wróć do okna gry
+     i naciśnij F9 (lub Insert), aby zatrzymać.
+   - W zakładce Trening znajdziesz też:
+     * Stroiciel tras Extra: analizuje nagrania .srec z
+       ReplayEdit\Recordings (oraz podłączone nagranie A), porównuje
+       wynik bez trasy i z proponowaną trasą, a potem zapisuje trasę
+       prosto do settings.ini.
+     * TAS Optimizer: szuka w zaznaczonym zakresie Od..Do powtórki A
+       sekwencji klawiszy o większym marginesie lub dłuższym czasie
+       ostrzału celu. Zakres może obejmować całą kartę.
+       Wstawienie wyniku można cofnąć jedną operacją (Ctrl+Z).
+
+
+9. Nakładka, trening i porównania
+
+   W grze otwórz Insert > Widok > Trasa. Jeśli widzisz mapę edycji
+   trasy, kliknij Wróć. Menu wstrzymuje automatykę, gra nadal działa.
+
+   A. Sterowanie
+
+   • Sufler kierunku pokazuje przy postaci małą strzałkę, a gdy lepiej
+     nie ruszać się, rysuje kółko. Sam sterujesz ruchem i strzałem.
+     Włączenie suflera wyłącza F5–F8 i obie opcje przewijania. Wyłącz
+     suflera lub użyj F9 przed powrotem do automatycznego sterowania.
+   • Pomijaj dialogi oraz Pomijaj zakończenie i napisy działają osobno.
+     Po zamknięciu menu nakładka przytrzymuje Ctrl i powtarza Z tylko
+     w rozpoznanej scenie w grze. Przewijanie zależy od obsługi klawiszy
+     przez grę. Niektóre fragmenty mogą pozostać na ekranie. Opcje są
+     dostępne w bieżącej sesji i można je wyłączyć klawiszem F9.
+   • Po zapisaniu trasy w Trening > Stroiciel tras Extra kliknij
+     Przeładuj trasy. Zmiany zaczną działać po zamknięciu menu.
+     Przy błędzie pozostaną poprzednie punkty. Podczas nagrywania
+     trasy przycisk jest niedostępny. Najpierw zakończ zapis.
+
+   B. Jak sprawdzić tryb tła na swoim komputerze
+
+   1. Uruchom grę w oknie i włącz nakładkę przez run.bat. Przejdź jedną
+      kartę w zwykłym trybie F5. Zostaw te same ustawienia bota.
+   2. Włącz Autoplay w tle i powtórz kartę raz z aktywnym oknem gry,
+      a raz po przełączeniu na inne okno. Nie minimalizuj gry.
+   3. Otwórz Studio > Trening > Autoplay w tle. Trzy wiersze pokazują
+      klatki walki odczytane przez bota, luki w odczycie i trafienia.
+      Ostatnia kolumna przelicza trafienia na 10 tys. odczytanych
+      klatek. Przy krótkiej próbie wynik może być mylący.
+   4. Licznik sumuje walki od uruchomienia nakładki. Pomija pauzę,
+      dialogi i odrodzenie. Przypisuje trafienie do ostatniego trybu,
+      gdy od poprzedniego odczytu upłynęły najwyżej cztery klatki.
+      Dłuższa przerwa może ukryć trafienie. Licznik odświeża się co
+      około dwie sekundy, a ostatni zapis pozostaje po zamknięciu gry.
+
+   W teście 121 par fragmentów z nagrań zwykłe polecenia i te same
+   polecenia po odczycie przez mechanizm tła dały 11 095 zgodnych decyzji
+   ruchu i strzału. Oba warianty przeszły bez trafienia te same 117 prób.
+   Symulacja korzysta z nagranej geometrii i pomija czas dostarczenia
+   klawiszy przez Windows. Nie daje gwarancji tego samego wyniku gry.
+
+   C. Prognoza, karty i TAS
+
+   • W Czarnej skrzynce, Na żywo, Replay Edit lub w Scenariuszach
+     wybierz Prognoza i +10, +30 albo +60 klatek. Niebieskie linie
+     pokazują lot przy stałej prędkości. Bursztynowe wskazują pociski
+     ze specjalnymi właściwościami. Złoto sygnalizuje włączenie lasera,
+     a pomarańczowe linie pokazują jego przewidywany obrót. Późniejsze
+     zmiany prędkości i ponowne celowanie mogą zmienić tor.
+   • W Replay Edit > Karty i duch podłącz nagranie SREC do A. Studio
+     odczytuje numer karty i oznaczenie skryptu dla Stage 1–6. Jeśli
+     brakuje oznaczenia, korzysta z numeru planszy zapisanego w SREC.
+     Wybierz właściwą planszę przed nagrywaniem. Gwiazdka oznacza
+     fragment niepełny. Kliknięcie karty ustawia zakres Od..Do.
+   • Trening > TAS Optimizer obsługuje od 1 do 8 wątków. Potrzebuje
+     ciągłego zakresu od dwóch klatek, bez dialogów. Brak limitu 600
+     klatek. Obowiązuje długość nagrania i powtórki. Po wykryciu luki
+     program pokazuje numer brakującej klatki. Wybierz ciągły fragment.
+   • Złota ścieżka przedstawia symulację oryginalnego wejścia, turkusowa
+     pokazuje najlepszy znaleziony wariant. Po trafieniu ścieżka się
+     kończy. Użyj suwaka albo Pokaż na osi A. Duch TAS w Replay Edit
+     pozwala ukryć porównanie. Zastosuj do A zmienia klawisze dopiero
+     po znalezieniu poprawy. Zmiana nagrania, przesunięcia lub klawiszy
+     wymaga nowego wyszukiwania. Cofanie działa przez Ctrl+Z.
+   • Cel ostrzału liczy klatki z wrogiem w linii strzału. Studio nie
+     przelicza obrażeń, następnych faz ani reakcji wrogów na zmianę toru.
+     Detektor rozjazdu ponownie liczy wynik po zmianie źródła, planszy,
+     przesunięcia lub edycji sterowania. Studio zapamiętuje położenie,
+     rozmiar i maksymalizację okna po zamknięciu.
+
+   D. Biblioteka i porównanie wersji
+
+   Przy otwartym Studio program sprawdza folder replay wykrytej gry
+   co około 8 sekund. Do ReplayEdit\Archive kopiuje rekordy z prawidłową
+   sumą T6RP. Porównuje ten sam tryb, poziom lub kartę, postać i zestaw
+   plansz. Wygrywa najwyższy wynik, przy remisie mniej szacowanych trafień,
+   potem mniej użyć bomby. Starsze rekordy pozostają w archiwum.
+   Przykładowa nazwa to Lunatic_ReimuA_0miss_S1-6_12345678.rpy.
+   Liczba miss wynika z przerw w powtórce i jest przybliżona.
+
+   W zakładce Biblioteka > Archiwum rekordów otworzysz kopię jako A lub B.
+   Odśwież wczytuje także statystyki pełnych kart z ReplayEdit\Recordings.
+   Trening > Porównaj silniki uruchamia silnik 2.6.0 i bieżący na tych
+   samych przeszkodach z nagrania A, śladu lub wybranego .srec lub .txt.
+   Każdy odcinek zaczyna się w nagranej pozycji i trwa do trafienia
+   albo końca odcinka. Brakujące klatki i dialogi oddzielają próby.
+   Oba silniki pracują bez bomb i korzystają z tych samych zasad kolizji.
+
+   E. Własny trening
+
+   1. Otwórz Trening > Scenariusze. Nowy pozwala zacząć od pustej
+      planszy albo przykładu. Ustaw długość i ruch bossa.
+   2. Wybierz cel kliknięcia i kliknij planszę, aby ustawić środek ruchu
+      bossa, start gracza lub źródło ataku. Dodaj falę lub laser. Suwak
+      klatki pomaga ustawić moment rozpoczęcia kolejnego ataku.
+   3. Dla fal ustaw liczbę pocisków, odstęp, prędkość, kąt i obrót.
+      Dla lasera ustaw długość ostrzeżenia, szerokość i obrót. Do dyspozycji
+      jest 16 elementów, 640 widocznych pocisków i do 7200 klatek.
+   4. Graj od początku uruchamia trening uników. Strzałki poruszają
+      postacią, Shift spowalnia. Test bota rozgrywa układ automatycznie.
+      Trafienie kończy próbę. Wyjście z karty lub utrata aktywności
+      okna zatrzymuje trening. Sterowanie działa wyłącznie w Studio.
+   5. Zapisz kopię tworzy kolejny plik .scn. Wczytaj SCN odtwarza układ.
+      Zapisz projekt przed zamknięciem okna lub wczytaniem innego.
+
+10. Gdzie szukać plików
+
+   Wklej %LOCALAPPDATA%\TouhouAssist w pasek adresu Eksploratora.
+
+   ReplayEdit               kopie .rpy i pojedyncze plansze
+   ReplayEdit\Recordings    nagrania obiektów .srec
+   ReplayEdit\Archive       kopie rekordowych powtórek
+   ReplayEdit\Scenarios     własne treningi .scn
+   Studio\autoplay.txt      zbiorcze liczniki ostatniej sesji
+   Studio\window.txt        położenie i rozmiar okna
+   ReplayEdit\Clips         klipy GIF i MP4
+   ReplayEdit\PNG           zrzuty klatek PNG
+   Studio                   zakładki, autozapisy, profile, oceny i karty
+   Branches                 gałęzie, powiązania i dołączone wyniki
+   death_*.txt              zapisy czarnej skrzynki
+   overlay.log              dziennik nakładki
+
+11. Analiza i trening
+
+   Trening > Uniki, ryzyko i DPS
+
+   1. Otwórz A (.rpy) w Replay Edit i wybierz planszę. W Karty i duch
+      podłącz do A nagranie .srec albo ślad TXT z tego samego przebiegu.
+      Sprawdź dopasowanie klatek. Ustaw zakres Od..Do dla analizy ostrzału.
+   2. Wybierz klatkę walki i horyzont od 5 do 60 klatek. Studio ocenia
+      osiem kierunków, ruch szybki i z Shift oraz różne chwile zatrzymania.
+      Pokazuje do pięciu tras. Przy ścianie część ruchów może być niemożliwa.
+      Licznik pokazuje klatki bez kolizji, a odstęp to najmniejszy zapas
+      w pikselach. Zero lub mniej oznacza kontakt z przeszkodą.
+   3. Krok mapy ustawia odstęp między czterema widokami ataku.
+      Kliknij numer klatki nad mapą, żeby do niej przejść. Biały punkt
+      oznacza gracza, czerwone pola pokazują bliskość przeszkód.
+   4. DPS pokazuje czas strzelania pod podatnym bossem, czas strzelania
+      spoza linii celu i czas bez strzału. Kliknij Pierwsza strata pozycji,
+      by zobaczyć początek problemu. To przybliżenie, bez liczenia obrażeń
+      i torów samonaprowadzających się strzałów.
+   5. Napraw najbliższe trafienie (TAS) szuka śmierci albo przewidywanej
+      kolizji do 120 klatek w obie strony. Ustawia zakres do 45 klatek
+      przed trafieniem i do 14 po nim. Zmienia zaznaczenie Od..Do.
+      W TAS Optimizer porównaj ducha oraz liczbę bezpiecznych klatek.
+      Zastosuj do A przenosi poprawę do edytora. Zapisz osobną kopię.
+      Sprawdź dalszy przebieg. Symulacja korzysta z nagranych przeszkód,
+      więc po zmianie ruchu gra może inaczej wycelować kolejne salwy.
+
+   Trening > 4 powtórki
+
+   Otwórz pliki A, B, C i D albo skopiuj oryginały A i B z edytora.
+   Wybierz wspólną planszę (7 to Extra). Suwak synchronizuje czas od
+   początku planszy. Całość pokazuje pełne trasy. Statystyki obejmują
+   cały etap. Pozycje są szacowane na podstawie zapisanych klawiszy.
+
+   Trening > Scenariusze
+
+   Zaznacz Auto Restart po trafieniu. Po kolizji Studio rozpocznie
+   scenariusz od początku i zwiększy licznik powtórzeń. Działa to
+   podczas treningu ręcznego i automatycznego, także bez otwierania gry.
+
+12. Analyzer 3.0
+
+   W grze otwórz Insert > Widok > Trasa > Asysta + > HUD / REC.
+   Włącz mini pasek stanu, żeby widzieć liczniki. Zamknij menu.
+
+   • Ghost Autoplay włącza tryb ręczny. Linia pokazuje prognozę ruchu
+     bota, fioletowy punkt jego pozycję do 18 klatek naprzód.
+     F5–F8 są wtedy wyłączone. F9 zatrzymuje asystę.
+   • Countdown prognozuje pierwszy kontakt na podstawie ostatniego
+     ruchu i znanych przeszkód. T-12f to ok. 200 ms przy 60 klatkach/s.
+     T > 1s oznacza brak wykrytej kolizji w horyzoncie 60 klatek.
+   • Live Stats liczy na planszy wyjścia z bliskich zagrożeń (U),
+     trafienia (HIT), aktywacje bomby (B) i odsetek klatek walki
+     z podatnym bossem, gdy strzelasz pod nim (DPS). To szacunki.
+   • HUD X i Y przesuwają pasek w procentach wolnej przestrzeni.
+     Scale zmienia rozmiar, Alpha krycie. Ustawienia dotyczą paska.
+   • Stage Restart reaguje po śmierci w Practice Start. 1CC Restart
+     reaguje po liczbie śmierci ustawionej na suwaku 1CC HIT (1–9).
+     Obie opcje wymagają gry na pierwszym planie. Automat próbuje
+     otworzyć pauzę, następnie wysyła R po wykryciu pauzy. Jeśli gra
+     odrzuci pauzę albo przejdzie do Game Over, ponów próbę ręcznie.
+     Wyłącz Auto Continue, gdy chcesz zakończyć próbę po przegranej.
+   • Auto REC zapisuje stan gry w ReplayEdit\Recordings. Słowo card
+     i numer oznaczają kartę, card-1 odcinek poza kartą. Przy zmianie
+     planszy, karty lub cofnięciu licznika powstaje nowy plik. Długie
+     zapisy dzielą się na części. REC ERROR oznacza błąd zapisu.
+     Kontroluj miejsce na dysku. Pliki nie usuwają się automatycznie.
+   • Zapisują się DPS, Anti-Jitter, strefy, miernik, Countdown,
+     Live Stats, Auto REC, Profile kart, położenie, rozmiar i krycie
+     paska oraz próg 1CC. Ghost i automaty restartu włączaj na sesję.
+     Funkcje odczytujące numer planszy wymagają rozpoznanej wersji gry.
+
+   Studio > Trening > Analyzer / TAS
+
+   • Mapa śmierci / Przelicz skanuje folder TouhouAssist i podfoldery.
+     Czyta SREC, death_*.txt i trace*.txt. Jedna komórka to 32 x 32 px.
+     Zdarzenia z kilku kopii tego samego fragmentu mogą się powtarzać.
+   • Zapisz profile kart aktualizuje sekcję CardProfiles w settings.ini.
+     Wymagane 60 klatek SREC danej karty. Trafienie lub bliski kontakt
+     przez ponad 10% klatek wybiera ostrożny profil z Anti-Jitter.
+     W innych przypadkach dodatkowo włącza priorytet ostrzału bossa.
+     W grze zaznacz Profile kart przed rozpoczęciem kolejnej karty.
+   • Otwórz A, podłącz nagranie i ustaw klatkę. Rozwiń gałąź, by poznać
+     odstęp, pozycję końcową i różnicę oceny. To lokalna symulacja
+     17 wariantów ruchu, bez zapisu wewnętrznych decyzji pełnego bota.
+   • Reakcja szuka najpóźniejszego prostego uniku przed kontaktem.
+     Ocenia do 45 klatek wstecz i do 14 po kontakcie. Pokaż start
+     przesuwa kursor do możliwego początku uniku.
+   • W Replay Edit wybierz Od..Do. Napraw serię szuka kolizji w tym
+     zakresie. Zmiany przyjmowane są tylko przy zmniejszeniu liczby
+     klatek kontaktu w całym zakresie. Zastosuj serię do A, sprawdź
+     dalszą trasę i zapisz kopię. Ctrl+Z cofa serię jednym krokiem.
+   • Przy podłączaniu A i B Studio szuka przesunięcia dopasowanego
+     do ruchu. Przy słabym wyniku szuka też poza zakresem ±600 klatek.
+     Gdy wynik jest niejednoznaczny, sprawdź przesunięcie ręcznie.
+   • Trening > 4 powtórki podaje tempo punktowe, procent czasu strzału
+     i użycia bomby na minutę. Replay Edit > Klip eksportuje też liczbę
+     trafień w nagraniu, naciśnięć X i procent czasu z Z w zaznaczeniu.

@@ -20,293 +20,62 @@
 #include "planner.hpp"
 #include "behavior.hpp"
 #include "navigation.hpp"
-#include "extra.hpp"
+#include "autoplay.hpp"
+#include "autoplay_tests.hpp"
 #include "extra_tests.hpp"
+#include "humanizer_tests.hpp"
 #include "maze_tests.hpp"
 #include "maze_corridor_tests.hpp"
 #include "scoring_tests.hpp"
+#include "hitbox_tests.hpp"
+#include "blackbox_tests.hpp"
+#include "blackbox_player.hpp"
+#include "blackbox_player_tests.hpp"
+#include "replay.hpp"
+#include "replay_tests.hpp"
 #include "controls.hpp"
+#include "session_stats.hpp"
+#include "version.hpp"
 
 using Clock = std::chrono::steady_clock;
 std::atomic_bool stopping{false};
 BOOL WINAPI control(DWORD) { stopping = true; return TRUE; }
-struct Handle {
-    HANDLE value = nullptr;
-    explicit Handle(HANDLE h) : value(h) {}
-    ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-};
-
-#include "game_layout.hpp"
-#include "layout_tests.hpp"
-
-std::string hashFile(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) throw std::runtime_error("Cannot open game executable for version check.");
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
-        throw std::runtime_error("SHA256 unavailable.");
-    struct Cleanup { BCRYPT_ALG_HANDLE& a; BCRYPT_HASH_HANDLE& h;
-        ~Cleanup() { if(h) BCryptDestroyHash(h); if(a) BCryptCloseAlgorithmProvider(a,0); }
-    } cleanup{algorithm, hash};
-    if (BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) < 0)
-        throw std::runtime_error("SHA256 init failed.");
-    std::array<unsigned char, 65536> buffer{};
-    while (input) {
-        input.read(reinterpret_cast<char*>(buffer.data()), buffer.size());
-        if (BCryptHashData(hash, buffer.data(), ULONG(input.gcount()), 0) < 0)
-            throw std::runtime_error("SHA256 update failed.");
-    }
-    if (!input.eof()) throw std::runtime_error("Cannot read full executable.");
-    std::array<unsigned char, 32> digest{};
-    if (BCryptFinishHash(hash, digest.data(), digest.size(), 0) < 0)
-        throw std::runtime_error("SHA256 finish failed.");
-    std::ostringstream out;
-    for (auto b : digest) out << std::hex << std::setw(2) << std::setfill('0') << unsigned(b);
-    return out.str();
-}
-
-DWORD findGame() {
-    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
-    DWORD result = 0;
-    if (Process32FirstW(snapshot.value, &entry)) do {
-        if (_wcsicmp(entry.szExeFile, L"th06nc.exe") == 0) {
-            if (result) throw std::runtime_error("More than one th06nc process. Close the extra instance.");
-            result = entry.th32ProcessID;
-        }
-    } while (Process32NextW(snapshot.value, &entry));
-    return result;
-}
-
-struct Game {
-    DWORD pid;
-    Handle process;
-    uintptr_t base = 0;
-    size_t imageSize=0;
-    GameLayout layout{};
-    std::string profileName;
-    explicit Game(DWORD id) : pid(id), process(OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, id)) {
-        if (!process.value) throw std::runtime_error("Cannot read game process. Use the same privilege level as the game.");
-        std::filesystem::path imagePath;
-        Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid));
-        MODULEENTRY32W module{}; module.dwSize = sizeof(module);
-        if (Module32FirstW(snapshot.value, &module)) do {
-            if (_wcsicmp(module.szModule, L"th06nc.exe") == 0) {
-                base = reinterpret_cast<uintptr_t>(module.modBaseAddr); imageSize=module.modBaseSize; imagePath=module.szExePath; break;
-            }
-        } while (Module32NextW(snapshot.value, &module));
-        if (!base || !imageSize) throw std::runtime_error("Game module not found.");
-        if (hashFile(imagePath) == offsets::sha256) {
-            layout=legacyLayout(); profileName="New Classic verified 1.03";
-            const std::array<unsigned char, 10> expected{0xc7,0x83,0x30,0x77,0,0,0,0,0x40,0x43};
-            std::array<unsigned char, 10> actual{}; read(0x6822e,actual.data(),actual.size());
-            if(actual!=expected) throw std::runtime_error("Loaded player code differs from the verified profile.");
-        } else {
-            const auto executable=ExecutableCode::load(imagePath);
-            IMAGE_DOS_HEADER dos{}; read(0,&dos,sizeof(dos));
-            if(dos.e_magic!=IMAGE_DOS_SIGNATURE || dos.e_lfanew<64) throw std::runtime_error("Invalid loaded image.");
-            IMAGE_NT_HEADERS64 nt{}; read(size_t(dos.e_lfanew),&nt,sizeof(nt));
-            if(nt.Signature!=IMAGE_NT_SIGNATURE || nt.FileHeader.TimeDateStamp!=executable.timestamp ||
-               nt.OptionalHeader.SizeOfImage!=executable.imageSize || imageSize!=executable.imageSize)
-                throw std::runtime_error("Game was updated while running. Restart it before attaching.");
-            layout=resolveLayout(executable);
-            profileName="New Classic signature profile";
-        }
-        std::cout << "Matched " << profileName << ". Module: 0x" << std::hex << base << std::dec << '\n';
-    }
-    void read(uintptr_t rva, void* data, size_t size) const {
-        if(rva>imageSize || size>imageSize-rva) throw std::runtime_error("Game read outside module bounds.");
-        SIZE_T received = 0;
-        if (!ReadProcessMemory(process.value, reinterpret_cast<const void*>(base+rva), data, size, &received) || received != size)
-            throw std::runtime_error("Incomplete memory read; input stopped.");
-    }
-    template<class T> T read(uintptr_t rva) const { T v{}; read(rva,&v,sizeof(v)); return v; }
-    void absolute(uintptr_t address,void* data,size_t size) const {
-        SIZE_T got=0;
-        if(!ReadProcessMemory(process.value,reinterpret_cast<void*>(address),data,size,&got) || got!=size)
-            throw std::runtime_error("Incomplete absolute memory read.");
-    }
-    template<class T> T absolute(uintptr_t address) const { T v{}; absolute(address,&v,sizeof(v)); return v; }
-    std::string nativeString(uintptr_t address) const {
-        auto length=absolute<uint64_t>(address+0x10), capacity=absolute<uint64_t>(address+0x18);
-        if(length>512 || capacity<length) return {};
-        std::string value(size_t(length),'\0');
-        if(length) absolute(capacity<=15 ? address:absolute<uintptr_t>(address),value.data(),value.size());
-        return value;
-    }
-    std::string translate(const std::string& key) const {
-        auto map=read<uintptr_t>(layout.translations);
-        if(!map || key.empty()) return key;
-        uint64_t hash=0xcbf29ce484222325ull;
-        for(unsigned char c:key) { hash^=c; hash*=0x100000001b3ull; }
-        auto mask=absolute<uint64_t>(map+0x30);
-        if(mask>0x100000) return key;
-        auto bucket=absolute<uintptr_t>(map+0x18)+(hash&mask)*16;
-        auto head=absolute<uintptr_t>(map+8), first=absolute<uintptr_t>(bucket), node=absolute<uintptr_t>(bucket+8);
-        for(int i=0;i<128 && node && node!=head;++i) {
-            if(nativeString(node+0x10)==key) return nativeString(node+0x30);
-            if(node==first) break;
-            node=absolute<uintptr_t>(node+8);
-        }
-        return key;
-    }
-    bool foreground() const { DWORD active{}; GetWindowThreadProcessId(GetForegroundWindow(), &active); return active == pid; }
-    bool live() const { return WaitForSingleObject(process.value,0) == WAIT_TIMEOUT; }
-};
-
-template<class T> T field(const unsigned char* data, size_t at) { T v; std::memcpy(&v,data+at,sizeof(v)); return v; }
-bool finite(Vec v) { return std::isfinite(v.x) && std::isfinite(v.y); }
-struct State {
-    Vec player;
-    float speed{}, radius{}, fast{}, slow{};
-    int power{}, bombs{}, grace{};
-    bool bombActive{}, dialogue=true;
-    unsigned playerState{};
-    int scene{};
-    int spell=-1, spellState=0;
-    std::string spellKey;
-    bool active{};
-    std::vector<Bullet> bullets;
-    std::vector<Laser> lasers;
-    uint32_t simulationFrame{};
-    std::vector<Item> items;
-    std::vector<Enemy> enemies;
-};
-State sample(const Game& game, bool focus) {
-    State state;
-    std::array<unsigned char, 0x170> p{};
-    const uintptr_t player=game.base+game.layout.player;
-    game.absolute(player+game.layout.playerXY,p.data(),p.size());
-    state.player = field<Vec>(p.data(),0);
-    state.radius = field<float>(p.data(), game.layout.playerRadius-game.layout.playerXY);
-    state.speed = field<float>(p.data(), (focus ? game.layout.focusSpeed : game.layout.speed)-game.layout.playerXY);
-    state.playerState = p[game.layout.playerState-game.layout.playerXY];
-    state.fast=field<float>(p.data(),game.layout.speed-game.layout.playerXY);
-    state.slow=field<float>(p.data(),game.layout.focusSpeed-game.layout.playerXY);
-    state.grace=game.layout.bombGrace ? game.absolute<int>(player+game.layout.bombGrace):0;
-    state.power=game.layout.power ? game.read<uint16_t>(game.layout.power):0;
-    state.bombs=game.read<uint8_t>(game.layout.bombs);
-    state.bombActive=game.layout.bombActive ? game.absolute<uint8_t>(player+game.layout.bombActive)!=0:false;
-    auto gui=game.layout.gui ? game.read<uintptr_t>(game.layout.gui):0;
-    if(gui && game.layout.dialogue) {
-        int dialogue=0; SIZE_T received=0;
-        if(!ReadProcessMemory(game.process.value,reinterpret_cast<void*>(gui+game.layout.dialogue),&dialogue,sizeof(dialogue),&received) || received!=sizeof(dialogue))
-            throw std::runtime_error("Invalid dialogue snapshot.");
-        state.dialogue=dialogue>=0;
-    }
-    state.scene = game.layout.scene ? game.read<int>(game.layout.scene):2;
-    state.spellState=game.layout.spellState ? game.read<int>(game.layout.spellState):0;
-    int spell=game.layout.spellId ? game.read<int>(game.layout.spellId):-1;
-    if(state.spellState>0 && spell>=0 && spell<int(game.layout.spellRecordCount)) state.spell=spell;
-    if(state.spell>=0) {
-        std::array<char,129> key{};
-        game.read(game.layout.spellRecords+state.spell*game.layout.spellRecordStride+game.layout.spellRecordName,key.data(),128);
-        std::string value=key.data();
-        if(value.starts_with("ST_ECLDATA")) state.spellKey=value;
-    }
-    std::array<unsigned char,10> flags{};
-    if(game.layout.pause) game.read(game.layout.pause,flags.data(),flags.size());
-    const bool validPlayerState=state.playerState==0 || state.playerState==3;
-    state.active = state.scene == 2 && !flags[0] && !flags[1] && !flags[6] && !flags[9] &&
-        validPlayerState && finite(state.player) &&
-        state.player.x >= 0 && state.player.x <= 384 && state.player.y >= 0 && state.player.y <= 448 &&
-        std::isfinite(state.speed) && state.speed > 0 && state.speed <= 10 &&
-        std::isfinite(state.radius) && state.radius > 0 && state.radius <= 10 &&
-        std::isfinite(state.fast) && state.fast>0 && state.fast<=10 &&
-        std::isfinite(state.slow) && state.slow>0 && state.slow<=state.fast && state.power<=128 && state.bombs<=8;
-    std::vector<unsigned char> data(game.layout.bulletStride*game.layout.bulletCount);
-    game.read(game.layout.bullets,data.data(),data.size());
-    for (size_t i=0; i<game.layout.bulletCount; ++i) {
-        const auto* b = data.data()+i*game.layout.bulletStride;
-        auto status = field<uint16_t>(b,game.layout.bulletState);
-        if (status == 0 || status == 5) continue;
-        if (status > 5) throw std::runtime_error("Invalid bullet state; profile or snapshot invalid.");
-        Vec pos = field<Vec>(b,game.layout.bulletXY), v = field<Vec>(b,game.layout.bulletVelocity);
-        Vec size = field<Vec>(b,game.layout.bulletSize);
-        if (!finite(pos) || !finite(v) || !finite(size) || size.x <= 0 || size.y <= 0 ||
-            size.x > 128 || size.y > 128 || std::abs(v.x)>100 || std::abs(v.y)>100)
-            throw std::runtime_error("Invalid bullet values; input stopped.");
-        auto age=field<uint32_t>(b,game.layout.bulletAge);
-        state.bullets.push_back({pos,v,std::min(size.x,size.y)*.5f,age<=1000000 ? int(age):-1});
-    }
-    data.resize(game.layout.laserStride*game.layout.laserCount);
-    game.read(game.layout.lasers,data.data(),data.size());
-    state.simulationFrame=game.read<uint32_t>(game.layout.simulationFrame);
-    for(size_t i=0;i<game.layout.laserCount;++i) {
-        const auto* raw=data.data()+i*game.layout.laserStride;
-        if(!raw[game.layout.laserInUse]) continue;
-        Laser laser;
-        laser.slot=unsigned(i);
-        laser.origin=field<Vec>(raw,game.layout.laserOrigin);
-        laser.angle=field<float>(raw,game.layout.laserAngle);
-        laser.start=field<float>(raw,game.layout.laserStart);
-        laser.end=field<float>(raw,game.layout.laserEnd);
-        laser.maxLength=field<float>(raw,game.layout.laserLength);
-        laser.speed=field<float>(raw,game.layout.laserSpeed);
-        laser.width=field<float>(raw,game.layout.laserWidth);
-        laser.phase=raw[game.layout.laserPhase];
-        laser.timer=field<int>(raw,game.layout.laserTimer);
-        laser.startTime=field<int>(raw,game.layout.laserStartTime);
-        laser.duration=field<int>(raw,game.layout.laserDuration);
-        if(!finite(laser.origin) || !std::isfinite(laser.angle) || !std::isfinite(laser.start) ||
-           !std::isfinite(laser.end) || !std::isfinite(laser.maxLength) || !std::isfinite(laser.speed) ||
-           !std::isfinite(laser.width) || laser.width<0 || laser.width>1024 || std::abs(laser.speed)>100 ||
-           std::abs(laser.start)>100000 || std::abs(laser.end)>100000 || laser.maxLength<0 || laser.maxLength>100000 ||
-           laser.phase>2 || laser.timer<0 || laser.timer>10000000 || laser.startTime<0 || laser.startTime>10000000 ||
-           laser.duration<0 || laser.duration>10000000) throw std::runtime_error("Invalid laser snapshot; input stopped.");
-        state.lasers.push_back(laser);
-    }
-    data.resize(game.layout.itemStride*game.layout.itemCount);
-    game.read(game.layout.items,data.data(),data.size());
-    for(size_t i=0;i<game.layout.itemCount;++i) {
-        const auto* item=data.data()+i*game.layout.itemStride;
-        if(!item[game.layout.itemActive]) continue;
-        Vec pos=field<Vec>(item,game.layout.itemXY), v=field<Vec>(item,game.layout.itemVelocity);
-        int type=item[game.layout.itemType];
-        if(!finite(pos) || !finite(v) || type>6) throw std::runtime_error("Invalid item snapshot.");
-        state.items.push_back({pos,v,type,item[0x0c]==1});
-    }
-    data.resize(game.layout.enemyStride*game.layout.enemyCount);
-    game.read(game.layout.enemies,data.data(),data.size());
-    for(size_t i=0;i<game.layout.enemyCount;++i) {
-        const auto* enemy=data.data()+i*game.layout.enemyStride;
-        if(!(enemy[game.layout.enemyFlags]&0x80)) continue;
-        unsigned flags=enemy[game.layout.enemyFlags+1];
-        Vec pos=field<Vec>(enemy,game.layout.enemyXY), v=field<Vec>(enemy,game.layout.enemyVelocity);
-        Vec size=field<Vec>(enemy,game.layout.enemySize);
-        int life=field<int>(enemy,game.layout.enemyLife);
-        if(!finite(pos) || !finite(v) || !finite(size)) throw std::runtime_error("Invalid enemy snapshot.");
-        if(!(flags&9) || life<=0) continue;
-        state.enemies.push_back({pos,v,size,life,bool(flags&8),bool((flags&1)&&(flags&16)),bool((flags&1)&&(flags&2))});
-    }
-    // Refuse a sample if a pause/menu transition occurred during the block read.
-    std::array<unsigned char,10> after{};
-    if(game.layout.pause) game.read(game.layout.pause,after.data(),after.size());
-    state.active = state.active && after == flags && game.read<int>(game.layout.scene) == state.scene;
-    return state;
-}
+#include "game_reader.hpp"
+#ifdef TH_ASSIST_DLL
+#include "live3.hpp"
+#endif
+#include "build_guard_tests.hpp"
 
 // Track physical arrows and Z separately from injected input. Own only the
 // controls being automated, and restore physical input when automation stops.
 class Keyboard {
     static inline Keyboard* instance = nullptr;
     HHOOK hook{};
+    bool local=false;
     std::array<bool,8> physical{}, output{};
     bool correcting = false;
     bool firing = false;
     bool focusing=false, bombing=false;
+    void pushVirtual() const {
+        uint32_t pressed=0, owned=0;
+        for(size_t i=0;i<output.size();++i) {
+            const uint32_t bit=1u<<i;
+            if(output[i]) pressed|=bit;
+            if((i<4 && correcting) || (i==4 && firing) || (i==5 && focusing) || (i==6 && bombing)) owned|=bit;
+        }
+        controls::setVirtualKeys(pressed,owned);
+    }
     static constexpr std::array<int,8> keys{VK_LEFT,VK_UP,VK_RIGHT,VK_DOWN,'Z',VK_LSHIFT,'X',VK_RSHIFT};
     static LRESULT CALLBACK callback(int code, WPARAM msg, LPARAM arg) {
         if (code == HC_ACTION && instance) {
             const auto& event = *reinterpret_cast<KBDLLHOOKSTRUCT*>(arg);
             if (!(event.flags & LLKHF_INJECTED)) {
 #ifdef TH_ASSIST_DLL
+                if(!controls::foreground()) return CallNextHookEx(nullptr,code,msg,arg);
                 controls::event(int(event.vkCode),msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
 #endif
                 for (size_t i=0;i<keys.size();++i) if (event.vkCode == unsigned(keys[i])) {
+                    if(instance->local) return CallNextHookEx(nullptr,code,msg,arg);
                     instance->physical[i] = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
                     if ((i<4 && instance->correcting) || (i==4 && instance->firing) || (i==5 && instance->focusing) || (i==6 && instance->bombing)) return 1;
                     instance->output[i] = instance->physical[i];
@@ -316,15 +85,36 @@ class Keyboard {
         return CallNextHookEx(nullptr,code,msg,arg);
     }
     void apply(const std::array<bool,8>& desired,size_t begin=0,size_t end=4) {
+        if(local) {
+            for(size_t i=begin;i<end;++i) output[i]=desired[i];
+            // Publish all lanes once after movement, fire, focus and bomb are settled.
+            return;
+        }
+        // Send direction changes together so a diagonal turn does not need
+        // multiple calls. On a partial write, release only keys we actually own.
+        std::array<INPUT,8> inputs{};
+        std::array<size_t,8> indices{};
+        UINT count=0;
         for (size_t i=begin;i<end;++i) if (desired[i] != output[i]) {
-            INPUT input{}; input.type = INPUT_KEYBOARD;
+            indices[count]=i;
+            auto& input=inputs[count++];
+            input.type = INPUT_KEYBOARD;
             input.ki.wScan = WORD(MapVirtualKeyW(keys[i], MAPVK_VK_TO_VSC));
             input.ki.dwFlags = KEYEVENTF_SCANCODE | (i<4 ? KEYEVENTF_EXTENDEDKEY : 0) | (desired[i] ? 0 : KEYEVENTF_KEYUP);
-            if (SendInput(1,&input,sizeof(input)) != 1) throw std::runtime_error("SendInput failed.");
-            output[i] = desired[i];
         }
+        if(!count) return;
+        const UINT sent=SendInput(count,inputs.data(),sizeof(INPUT));
+        for(UINT n=0;n<sent;++n) output[indices[n]]=desired[indices[n]];
+        if(sent!=count) throw std::runtime_error("SendInput failed.");
     }
 public:
+    void publish() const { if(local) pushVirtual(); }
+    void routeTo(bool useVirtual) {
+        if(useVirtual==local) return;
+        release(false);shoot(false,false);focus(false,false);bomb(false,false);
+        local=useVirtual;output={};physical={};
+        controls::clearVirtualKeys();
+    }
     Keyboard() {
         for(size_t i=0;i<keys.size();++i) physical[i] = output[i] = (GetAsyncKeyState(keys[i]) & 0x8000) != 0;
         #ifdef TH_ASSIST_DLL
@@ -339,12 +129,42 @@ public:
         hook = SetWindowsHookExW(WH_KEYBOARD_LL, callback, owner,0);
         if (!hook) { instance=nullptr; throw std::runtime_error("Keyboard hook failed."); }
     }
-    ~Keyboard() { try { release(false); } catch (...) {} try { shoot(false,false); } catch (...) {} try { focus(false,false); bomb(false,false); } catch (...) {} if(hook) UnhookWindowsHookEx(hook); instance=nullptr; }
+    ~Keyboard() { controls::promptFrame=0;controls::skipFrame=0;controls::backgroundArmed=false;controls::clearVirtualKeys();try { release(false); } catch (...) {} try { shoot(false,false); } catch (...) {} try { focus(false,false); bomb(false,false); } catch (...) {} if(hook) UnhookWindowsHookEx(hook); instance=nullptr; }
     void pump() { MSG msg; while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } }
+    bool shooting() const { return output[4] || physical[4]; }
     Direction user() const { return {int(physical[2])-int(physical[0]),int(physical[3])-int(physical[1])}; }
-    void correct(Direction d) {
+    void correct(Direction d,bool autoMove,bool focused) {
         correcting = true;
-        apply({d.x<0,d.y<0,d.x>0,d.y>0});
+        std::array<bool,8> desired{d.x<0,d.y<0,d.x>0,d.y>0};
+        if(!autoMove) { apply(desired); return; }
+        // Shift changes the travel distance on this same simulation tick.
+        desired[4]=output[4];
+        desired[5]=focused || physical[5];
+        focusing=true;
+        apply(desired,0,6);
+        focusing=focused;
+    }
+    void repulse(Direction d,bool focused) {
+        if(!correcting || local) return;
+        std::array<bool,8> wanted{d.x<0,d.y<0,d.x>0,d.y>0,output[4],focused || physical[5]};
+        std::array<INPUT,8> inputs{};
+        UINT count=0;
+        // Release and re-press only active arrow keys so a dropped DirectInput
+        // transition recovers without touching Z or X.
+        for(size_t i=0;i<4;++i) if(wanted[i]) {
+            auto& up=inputs[count++];
+            up.type=INPUT_KEYBOARD;
+            up.ki.wScan=WORD(MapVirtualKeyW(keys[i],MAPVK_VK_TO_VSC));
+            up.ki.dwFlags=KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
+            auto& dn=inputs[count++];
+            dn.type=INPUT_KEYBOARD;
+            dn.ki.wScan=up.ki.wScan;
+            dn.ki.dwFlags=KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY;
+        }
+        if(!count) return;
+        const UINT sent=SendInput(count,inputs.data(),sizeof(INPUT));
+        if(sent!=count) throw std::runtime_error("SendInput failed.");
+        for(size_t i=0;i<4;++i) output[i]=wanted[i];
     }
     void release(bool restore) {
         if (correcting) { apply(restore ? physical : std::array<bool,8>{}); correcting=false; }
@@ -365,6 +185,7 @@ public:
             firing=true; // Own Z until any pending synthetic transition is applied.
             apply(desired,4,5);
             firing=enabled;
+
         }
     }
 };
@@ -508,23 +329,23 @@ int selfTest() {
     require(intention({192,350},4,{},{{{192,110},{},{24,24},10,false,true,true}}, {},false,true).direction.y==1,"Attack position stays near lower part of field");
     navigation::Forecast emptyForecast({},{});
     auto travel=navigation::choose(p,4,2,1.25,emptyForecast,{300,350},{1,0},false,false);
-    require(travel.direction.x==1 && travel.safeFrames==36,"Route planner progresses toward clear target");
+    require(travel.direction.x==1 && travel.safeFrames==navigation::horizon,"Route planner progresses toward clear target");
     auto forced=navigation::choose(p,4,2,1.25,emptyForecast,{300,350},{1,0},false,true);
     require(forced.focus,"Physical Shift constrains route speed");
     auto blocked=navigation::choose(p,4,2,1.25,navigation::Forecast({{p,{},20}},{}),{300,350},{1,0},false,false);
     require(blocked.safeFrames==0,"Route planner reports immediate overlap");
     auto laserRoute=navigation::choose({180,350},4,2,1.25,navigation::Forecast({},{vertical}),{210,350},{1,0},false,false);
-    require(laserRoute.safeFrames==36 && laserRoute.direction.x!=1,"Route respects continuous beam barrier");
+    require(laserRoute.safeFrames==navigation::horizon && laserRoute.direction.x!=1,"Route respects continuous beam barrier");
     auto preview=navigation::choose({180,350},4,2,1.25,navigation::Forecast({},{vertical}),{210,350},{1,0},false,false,{},.22f,std::nullopt,true);
     require(preview.direction==laserRoute.direction && preview.focus==laserRoute.focus && preview.margin==laserRoute.margin,
             "Preview preserves the planner decision");
-    require(preview.path.count==37 && preview.path.safeFrames==36 && preview.path.searched && preview.path.target->x==210,
+    require(preview.path.count==navigation::horizon+1 && preview.path.safeFrames==navigation::horizon && preview.path.searched && preview.path.target->x==210,
             "Preview records full selected route and goal");
     Vec firstStep=velocity(preview.direction,preview.focus ? 2:4);
     require(std::abs(preview.path.points[1].x-180-firstStep.x)<.001f && std::abs(preview.path.points[1].y-350-firstStep.y)<.001f,
             "Preview begins with the action sent to the game");
     navigation::Forecast laserForecast({},{vertical}); bool previewSafe=true;
-    for(int frame=0;frame<36;++frame) previewSafe=previewSafe && laserForecast.clearance(preview.path.points[frame],preview.path.points[frame+1],frame,2.05f)>0;
+    for(int frame=0;frame<navigation::horizon;++frame) previewSafe=previewSafe && laserForecast.clearance(preview.path.points[frame],preview.path.points[frame+1],frame,2.05f)>0;
     require(previewSafe,"Every displayed safe segment avoids the laser");
     auto trappedPreview=navigation::choose(p,4,2,1.25,navigation::Forecast({{p,{},20}},{}),p,{},false,false,{},.22f,std::nullopt,true);
     require(trappedPreview.path.count==2 && trappedPreview.path.safeFrames==0,"No-route preview marks only the immediate fallback");
@@ -535,9 +356,58 @@ int selfTest() {
     require(origin.x==528 && origin.y==36 && bottom.x==1392 && bottom.y==1044,"Preview aligns with New Classic widescreen playfield");
     Laser upcoming=vertical; upcoming.phase=0; upcoming.startTime=18; upcoming.width=80;
     auto early=navigation::choose(p,4,2,1.25,navigation::Forecast({},{upcoming}),p,{},true,false);
-    require(early.safeFrames==36 && early.direction.x!=0,"Leave wide warning before old 12-frame horizon");
+    require(early.safeFrames==navigation::horizon && early.direction.x!=0,"Leave wide warning before old 12-frame horizon");
     auto edgeRoute=navigation::choose({374,420},4,2,1.25,emptyForecast,{500,500},{1,1},false,false);
     require(edgeRoute.direction!=Direction{1,1},"Planner avoids wedging into field corner");
+    // Exact bullet spawn animation and exFlags physics tests.
+    Bullet spawning{{192,365},{0,4},4,0,2};
+    require(escapeAvailable({192,365},1.25f,{spawning},4,2),"Spawn-animation bullets do not trigger false panic bombs");
+    Bullet curved{{192,250},{0,3},4,0,1,0x0020u};
+    curved.speed=3; curved.curSpeed=3; curved.angle=1.5707963f; curved.angVel=-.04f; curved.speedAcc=.05f; curved.exDuration=30;
+    auto curveMove=navigation::choose({222,365},4,2,1.25f,navigation::Forecast({curved},{},false,{222,365}),{222,365},{},true,false);
+    require(curveMove.safeFrames==navigation::horizon,"Curved bullet forecast avoids late-breaking collision");
+    Bullet knife{{192,200},{0,4},4,0,1,0x0080u};
+    knife.speed=4; knife.curSpeed=4; knife.angle=1.5707963f; knife.exInterval=12; knife.exLimit=2;
+    Bullet knifeAt=knife;
+    for(int f=0;f<13;++f) knifeAt=stepBullet(knifeAt,{260,365});
+    require(knifeAt.v.x>1.f && knifeAt.v.y>1.f,"Stop-and-reaim knife points toward player on interval");
+    Bullet bounce{{1,200},{-4,0},3,0,1,0x0800u}; bounce.speed=4; bounce.curSpeed=4; bounce.angle=3.14159265f; bounce.exLimit=1;
+    bounce=stepBullet(stepBullet(bounce,p),p);
+    require(bounce.v.x>0,"Wall-bouncing bullet reflects off left boundary");
+    // One-frame first step allows tight gap alignment where 4-frame chunks would overshoot.
+    std::vector<Bullet> tightCorridor{{{185,365},{0,0},3},{{203,365},{0,0},3}};
+    auto micro=navigation::choose({191,365},4,2,1.25f,navigation::Forecast(tightCorridor,{}),{240,365},{1,0},false,false);
+    require(micro.safeFrames==navigation::horizon && micro.direction.x==1,"One-frame step safely centers into narrow gap without overshoot");
+    // End-of-horizon exit check avoids corridors closing right at frames 50..59.
+    // End-of-horizon exit check avoids entering a closing pocket behind a divider.
+    Laser pocketDivider=vertical; pocketDivider.width=16; pocketDivider.phase=0; pocketDivider.startTime=3; pocketDivider.duration=70;
+    std::vector<Bullet> pocketWalls;
+    for(float bx=200;bx<=240;bx+=10) {
+        pocketWalls.push_back({{bx,344},{0,0},4});
+        pocketWalls.push_back({{bx,386},{0,0},4});
+    }
+    for(float by=344;by<=386;by+=10) pocketWalls.push_back({{236,by},{0,0},4});
+    for(int tClose:{54,58}) for(float by:{352.f,364.f,376.f}) for(float bx:{206.f,218.f,230.f})
+        pocketWalls.push_back({{bx+float(tClose)*8.f,by},{-8.f,0},6.f});
+    auto pocketAvoid=navigation::choose({192,365},4,2,1.25f,navigation::Forecast(pocketWalls,{pocketDivider}),{206,365},{},false,false);
+    require(pocketAvoid.safeFrames==navigation::horizon && pocketAvoid.direction.x<0,"Probing past horizon steers out of late-closing pockets");
+    // Stage mob clearing takes precedence over off-lane items and intercepts fleeing fairies with lead aim.
+    std::vector<Enemy> stageWave{
+        {{192,120},{},{24,24},80,true,true,true,-1},
+        {{300,140},{2.f,0},{24,24},15,false,true,true,5}
+    };
+    require(planAttack(p,4.f,stageWave).enemy==&stageWave[0],
+            "A fleeing fairy beyond first-shot reach cannot pull aim off a reachable target");
+    stageWave[1].v.x=1.3f;
+    auto wavePlan=planAttack(p,4.f,stageWave);
+    require(wavePlan.enemy==&stageWave[1] && wavePlan.aim.x>300.f && wavePlan.urgent,
+            "Attack planner intercepts fleeing drop-carrying fairies with lead aim");
+    auto waveIntent=intention(p,4.f,{{{64,200},{0,1},1}},stageWave,{},false,true,128,true,scoring::Rules::forGame(true,3,false));
+    require(waveIntent.objective==Objective::Attack && waveIntent.target && waveIntent.target->x>300.f &&
+            waveIntent.target->y>=365.f && waveIntent.target->y<=382.f,
+            "Score priority prioritizes clearing active mobs cleanly over off-lane ordinary drops");
+    require(!bombEligible(true,false,0,false,false,10),"Autoplay stays bomb-free when Autobomb is disabled");
+    require(bombEligible(true,true,0,false,false,10),"Autobomb remains active when explicitly enabled");
     SweepSurvival survival;
     require(!survival.update(p,{},1),"Normal field retains lower combat behavior");
     Laser sword=vertical; sword.origin={192,90}; sword.width=80;
@@ -569,34 +439,122 @@ int selfTest() {
     controls::Shared input; input.physical[VK_LSHIFT]=true;
     require(input.held(VK_SHIFT) && !input.held(VK_RSHIFT),"Physical shift respects left and right bindings");
     input.bindings[0].enabled=true; input.stop(); require(!input.bindings[0].enabled,"Panic disables armed hold and toggle");
-        auto& preferences=controls::state;
+    auto& preferences=controls::state;
     preferences.config=std::filesystem::temp_directory_path()/("scarlet-settings-test-"+std::to_string(GetCurrentProcessId())+".ini");
     struct RemoveTestIni { std::filesystem::path path; ~RemoveTestIni() { std::error_code error; std::filesystem::remove(path,error); } } cleanupIni{preferences.config};
+    controls::readPreferences();
+    require(!preferences.showEnemyHitboxes && !preferences.showSpellHitboxes &&
+            !preferences.showPlayerHitbox && !preferences.showPocLine && preferences.showHud,
+            "Missing hitbox settings default to off and mini HUD defaults to on");
     for(int language=0;language<3;++language) {
         preferences.language=i18n::valid(language);
         preferences.showPrediction=language!=1;
-        preferences.scoreMode=language!=1;
+        preferences.showEnemyHitboxes=language!=0;
+        preferences.showSpellHitboxes=language!=1;
+        preferences.showPlayerHitbox=language!=2;
+        preferences.showPocLine=language==1;
+        preferences.showHud=language!=1;
+        preferences.setScoreMode(language!=1);
+        preferences.rage=language==0;
+        preferences.oneCC=language!=0;
+        preferences.humanizer=language==1;
         preferences.bindings[0].key=VK_LSHIFT; preferences.bindings[0].hold=true; preferences.bindings[0].enabled=true;
         controls::save(); require(!preferences.saveFailed,"Save preferences to INI");
         preferences.language=i18n::Language::English; preferences.bindings[0].key=VK_F8; preferences.bindings[0].hold=false;
         preferences.showPrediction=!preferences.showPrediction;
+        preferences.showEnemyHitboxes=!preferences.showEnemyHitboxes;
+        preferences.showSpellHitboxes=!preferences.showSpellHitboxes;
+        preferences.showPlayerHitbox=!preferences.showPlayerHitbox;
+        preferences.showPocLine=!preferences.showPocLine;
+        preferences.showHud=!preferences.showHud;
         preferences.scoreMode=!preferences.scoreMode;
+        preferences.rage=!preferences.rage;
+        preferences.oneCC=!preferences.oneCC;
+        preferences.humanizer=!preferences.humanizer;
         controls::readPreferences();
         require(int(preferences.language)==language,"Language persists across settings reload");
         require(preferences.bindings[0].key==VK_LSHIFT && preferences.bindings[0].hold,"Custom Shift hold binding persists");
         require(!preferences.bindings[0].enabled,"Reload never arms automation");
         require(preferences.showPrediction==(language!=1),"Prediction visibility persists across settings reload");
+        require(preferences.showEnemyHitboxes==(language!=0) && preferences.showSpellHitboxes==(language!=1) &&
+                preferences.showPlayerHitbox==(language!=2) && preferences.showPocLine==(language==1) &&
+                preferences.showHud==(language!=1),
+                "Enemy, spell, player hitboxes, POC line and mini HUD persist independently");
+        require(preferences.humanizer==(language==1) && !preferences.bindings[3].enabled,
+                "Humanizer persists independently without starting Autoplay");
         require(preferences.scoreMode==(language!=1) && !preferences.bindings[3].enabled,
                 "Score priority persists without enabling autoplay");
+        require(preferences.rageEnabled()==(language==0) && (!preferences.scoreMode ? !preferences.rage:true),
+                "RAGE persists only when Score priority is enabled");
+        require(preferences.oneCC==(language!=0) && !preferences.bindings[3].enabled,
+                "1CC persists without enabling Autoplay");
     }
+    controls::stopAll(); controls::readPreferences();
+    require(!preferences.showEnemyHitboxes && !preferences.showSpellHitboxes &&
+            !preferences.showPlayerHitbox && !preferences.showPocLine,
+            "Panic turns off saved hitbox and POC outlines");
+    // Profile presets configure modes cleanly without breaking INI safety invariants.
+    preferences.applyProfile(controls::Profile::OneCC);
+    require(preferences.profile()==controls::Profile::OneCC && preferences.scoreMode &&
+            !preferences.rageEnabled() && preferences.oneCC && preferences.bindings[3].enabled && !preferences.bindings[2].enabled,
+            "1CC profile sets Score+1CC with Autoplay armed and bombs off");
+    preferences.applyProfile(controls::Profile::Record);
+    require(preferences.profile()==controls::Profile::Record && preferences.scoreMode &&
+            preferences.rageEnabled() && !preferences.oneCC && preferences.bindings[3].enabled,
+            "Record profile sets Score+RAGE with Autoplay armed");
+    preferences.applyProfile(controls::Profile::Training);
+    require(preferences.profile()==controls::Profile::Training && !preferences.bindings[3].enabled &&
+            preferences.showEnemyHitboxes && preferences.showSpellHitboxes &&
+            preferences.showPlayerHitbox && preferences.showPocLine,
+            "Training profile turns off automation and enables all hitbox layers");
+    controls::save(); controls::readPreferences();
+    require(!preferences.bindings[3].enabled,"Reload after saving profile never arms automation");
+    WritePrivateProfileStringW(L"Feature3",L"ScoreMode",L"0",preferences.config.c_str());
+    WritePrivateProfileStringW(L"Feature3",L"Rage",L"1",preferences.config.c_str());
+    controls::readPreferences();
+    require(!preferences.scoreMode && !preferences.rage && !preferences.rageEnabled(),
+            "Loading Rage=1 without ScoreMode=1 keeps RAGE disabled");
     WritePrivateProfileStringW(L"UI",L"Language",L"99",preferences.config.c_str()); controls::readPreferences();
     require(preferences.language==i18n::Language::English,"Invalid language falls back to English");
+    hitboxTests(require);
+    blackboxTests(require);
+    blackboxPlayerTests(require);
+    replayTests(require);
+    buildGuardTests(require);
     extraTests(require);
+    humanizerTests(require);
     mazeTests(require);
     mazeCorridorTests(require);
     scoringTests(require);
+    autoplayTests(require);
     std::cout << tests << " planner / behavior / toggle tests passed.\n"; return 0;
 }
+
+struct TimerResolution {
+    HMODULE winmm=nullptr;
+    using PeriodFn=UINT (WINAPI*)(UINT);
+    PeriodFn endPeriod=nullptr;
+    bool active=false;
+    TimerResolution() {
+        winmm=LoadLibraryW(L"winmm.dll");
+        if(!winmm) return;
+        auto rawBegin=GetProcAddress(winmm,"timeBeginPeriod");
+        auto rawEnd=GetProcAddress(winmm,"timeEndPeriod");
+        PeriodFn beginPeriod=nullptr;
+        static_assert(sizeof(rawBegin)==sizeof(PeriodFn));
+        if(rawBegin && rawEnd) {
+            std::memcpy(&beginPeriod,&rawBegin,sizeof(PeriodFn));
+            std::memcpy(&endPeriod,&rawEnd,sizeof(PeriodFn));
+            if(beginPeriod(1)==0) active=true;
+        }
+    }
+    ~TimerResolution() {
+        if(active && endPeriod) endPeriod(1);
+        if(winmm) FreeLibrary(winmm);
+    }
+    TimerResolution(const TimerResolution&)=delete;
+    TimerResolution& operator=(const TimerResolution&)=delete;
+};
 
 int assistMain(int argc,char** argv) {
     try {
@@ -607,7 +565,31 @@ int assistMain(int argc,char** argv) {
             const auto code=ExecutableCode::load(std::filesystem::path(argv[2]));
             const auto resolved=resolveLayout(code); printLayout(resolved,std::cout);
             verifyLayoutRelocation(code);
-            std::cout<<"All required fields resolved; simulated relink passed for all 18 global addresses.\n";
+            std::cout<<"All required fields resolved; simulated relink passed for "
+                     <<(resolved.difficulty ? 19:18)<<" global addresses.\n";
+            return 0;
+        }
+        if (mode == "--check-build") {
+            if(argc!=3) throw std::runtime_error("Usage: --check-build path-to-th06nc.exe");
+            const auto report=build_guard::inspectExecutable(std::filesystem::path(argv[2]),build_guard::defaultStateFolder());
+            std::cout<<build_guard::formatReport(report);
+            return report.usable() ? 0:1;
+        }
+        if (mode == "--analyze-replay") {
+            if(argc<3 || argc>4) throw std::runtime_error("Usage: --analyze-replay path-to-a.rpy [path-to-b.rpy]");
+            const auto a=replay::parseFile(std::filesystem::path(argv[2]));
+            if(argc==4) {
+                const auto b=replay::parseFile(std::filesystem::path(argv[3]));
+                std::cout<<replay::formatReport(a,&b);
+            } else {
+                std::cout<<replay::formatReport(a);
+            }
+            return 0;
+        }
+        if (mode == "--inspect-death") {
+            if(argc!=3) throw std::runtime_error("Usage: --inspect-death path-to-death.txt");
+            auto rec=blackbox_player::loadFile(std::filesystem::path(argv[2]));
+            std::cout<<blackbox_player::formatSummary(rec);
             return 0;
         }
         if (mode == "--stop") {
@@ -616,7 +598,7 @@ int assistMain(int argc,char** argv) {
             return 0;
         }
         if (mode != "--assist" && mode != "--probe" && mode != "--trace" && mode != "--spell-list") {
-            std::cout << "dodge_assist.exe [--assist | --probe [seconds] | --trace [seconds] | --self-test | --spell-list | --verify-layout EXE | --stop]\n"; return 0;
+            std::cout << "dodge_assist.exe [--assist | --probe [seconds] | --trace [seconds] | --self-test | --spell-list | --verify-layout EXE | --check-build EXE | --analyze-replay RPY [RPY_B] | --inspect-death TXT | --stop]\n"; return 0;
         }
         #ifndef TH_ASSIST_DLL
         SetConsoleCtrlHandler(control,TRUE);
@@ -655,25 +637,41 @@ int assistMain(int argc,char** argv) {
         const int seconds = probe ? (argc>2 ? std::stoi(argv[2]) : 15) : 0;
         if (probe && (seconds<1 || seconds>3600)) throw std::runtime_error("Probe duration must be 1..3600 seconds.");
         std::cout << (probe ? "READ-ONLY probe; no keyboard injection.\n" :
-            "F8: dodge. F7: red P collection. F6: autobomb. F5: autoplay (power + fire + focus + bomb).\nAll start OFF. F9: quit.\n");
+            "F8: dodge. F7: red P collection. F6: autobomb. F5: autoplay (power + fire + focus + sweep).\nAll start OFF. F9: quit.\n");
         // No keyboard hook or synthetic input is installed in probe mode.
         std::unique_ptr<Keyboard> keyboard;
         if(!probe) keyboard = std::make_unique<Keyboard>();
         const auto start = Clock::now();
         auto report = start;
         Toggle dodge{false,down(VK_F8)}, collect{false,down(VK_F7)}, autoplay{false,down(VK_F5)}, autobomb{false,down(VK_F6)};
-        bool scoreMode=false;
-        SweepControl sweep;
-        SweepSurvival survival;
-        ExtraStrategy extra;
+        bool scoreMode=false,rageMode=false,oneCC=false,humanize=false;
+        bool lastDialogue=false;
+        AutoPilot pilot;
+        auto& extra=pilot.extra;
+        ExtraStrategy manualCard;
         navigation::Decision route;
         uint32_t plannedFrame=std::numeric_limits<uint32_t>::max();
-        Direction previousMove{};
         BombControl bomb;
         LaserTracker laserTracker;
+        blackbox::Recorder recorder;
+        unsigned prevPlayerState=0;
+        uint32_t lastDecisionUs=0;
         uint32_t tracedFrame=std::numeric_limits<uint32_t>::max();
+        uint32_t stallFrame=0;
+        Vec stallPos{};
+        int stallCount=0;
+        auto lastRepulse=Clock::time_point{};
+        auto lastStallLog=Clock::time_point{};
+        TimerResolution timerResolution;
         #ifdef TH_ASSIST_DLL
         controls::status("Gotowy",true);
+        assist34::Menu autoMenu;
+        live3::Session live;
+        ULONGLONG until=0;
+        unsigned pulse=0;
+        session_stats::Meter meter;
+        session_stats::Writer writer(controls::state.config.parent_path()/L"Studio");
+        writer.publish(meter);auto nextStats=start;bool dirtyStats=false;
 #endif
         while(!stopping && game.live()) {
 #ifndef TH_ASSIST_DLL
@@ -687,10 +685,30 @@ int assistMain(int argc,char** argv) {
                 // Update each key, even if another toggle changed during this tick.
                 #ifdef TH_ASSIST_DLL
                 auto enabled=controls::tick(game.foreground());
-                bool requestedScore=false;
-                {std::lock_guard lock(controls::state.mutex);requestedScore=controls::state.scoreMode;}
-                bool changed=dodge.enabled!=enabled[0] || collect.enabled!=enabled[1] || autobomb.enabled!=enabled[2] || autoplay.enabled!=enabled[3] || scoreMode!=requestedScore;
+                bool localMode=false;
+                bool requestedScore,requestedRage,requestedOneCC,requestedHuman;
+                {
+                    std::lock_guard lock(controls::state.mutex);
+                    auto& ui=controls::state;
+                    bool local=ui.background && !ui.bindings[3].hold && enabled[3] && controls::gameWindow.load() && controls::backgroundHooksReady();
+                    controls::backgroundArmed=local && !ui.menu;
+                    localMode=local;
+                    pilot.bossPriority=ui.dps;
+                    pilot.steady=ui.steady;
+                    ui.knownMenu=game.promptLayout;
+                    requestedScore=controls::state.scoreMode;
+                    requestedRage=controls::state.rageEnabled();
+                    requestedOneCC=controls::state.oneCC;
+                    requestedHuman=controls::state.humanizer;
+                }
+                keyboard->routeTo(localMode);
+                bool changed=dodge.enabled!=enabled[0] || collect.enabled!=enabled[1] || autobomb.enabled!=enabled[2] ||
+                    autoplay.enabled!=enabled[3] || scoreMode!=requestedScore || rageMode!=requestedRage ||
+                    oneCC!=requestedOneCC || humanize!=requestedHuman;
                 scoreMode=requestedScore;
+                rageMode=requestedRage;
+                oneCC=requestedOneCC;
+                humanize=requestedHuman;
                 dodge.enabled=enabled[0]; collect.enabled=enabled[1]; autobomb.enabled=enabled[2]; autoplay.enabled=enabled[3];
 #else
                 bool changed=dodge.update(down(VK_F8));
@@ -699,7 +717,7 @@ int assistMain(int argc,char** argv) {
                 changed=autobomb.update(down(VK_F6)) || changed;
 #endif
                 if(changed) {
-                    sweep.cancel();
+                    pilot.suspend(!autoplay.enabled);
                     plannedFrame=std::numeric_limits<uint32_t>::max();
                     keyboard->release(game.foreground());
                     if(!autoplay.enabled) keyboard->shoot(false,game.foreground());
@@ -710,11 +728,11 @@ int assistMain(int argc,char** argv) {
                 }
             }
             State s;
-            try { s=sample(game,down(VK_SHIFT)); }
+            try { s=sample(game,game.foreground() && down(VK_SHIFT)); }
             catch(const std::exception& error) {
                 if(!trace) throw;
                 std::cerr << "Skipped inconsistent read: " << error.what() << '\n';
-                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
                 continue;
             }
             laserTracker.update(s.lasers,s.simulationFrame);
@@ -730,9 +748,10 @@ int assistMain(int argc,char** argv) {
                     << ' ' << l.maxLength << ' ' << l.speed << ' ' << l.drift.x << ' ' << l.drift.y << '\n';
                 for(const auto& e:s.enemies) std::cout << "E " << e.p.x << ' ' << e.p.y << ' ' << e.life
                     << ' ' << e.boss << ' ' << e.collidable << ' ' << e.damageable << ' ' << e.size.x << ' ' << e.size.y
-                    << ' ' << e.v.x << ' ' << e.v.y << '\n';
+                    << ' ' << e.v.x << ' ' << e.v.y << ' ' << e.itemDrop << '\n';
                 for(const auto& b:s.bullets)
-                    std::cout << "B " << b.p.x << ' ' << b.p.y << ' ' << b.v.x << ' ' << b.v.y << ' ' << b.radius << ' ' << b.age << '\n';
+                    std::cout << "B " << b.p.x << ' ' << b.p.y << ' ' << b.v.x << ' ' << b.v.y << ' ' << b.radius << ' ' << b.age
+                        << ' ' << b.state << ' ' << b.exFlags << '\n';
                 for(const auto& item:s.items)
                     std::cout << "I " << item.type << ' ' << item.p.x << ' ' << item.p.y << ' ' << item.v.x << ' ' << item.v.y << ' ' << item.homing << '\n';
                 std::cout << "S " << s.fast << ' ' << s.slow << ' ' << s.radius << ' ' << s.power << ' ' << s.bombActive
@@ -747,79 +766,231 @@ int assistMain(int argc,char** argv) {
             Intent intent{};
             if(keyboard) {
                 bool foreground=game.foreground();
-                bool playing=active && foreground;
+                bool inWindow=controls::backgroundArmed && !IsIconic(controls::gameWindow.load());
+                bool playing=active && (foreground || inWindow);
+                bool showPrediction=false,cue=false;
 #ifdef TH_ASSIST_DLL
-                playing=playing && !controls::state.menu;
-                { std::lock_guard lock(controls::state.mutex); auto& ui=controls::state; ui.playing=playing; ui.bullets=int(s.bullets.size()); ui.lasers=int(s.lasers.size()); ui.power=s.power; ui.bombs=s.bombs; ui.pattern=extra.profile ? std::string(extra.profile->name):"--"; }
-#endif
-                bool showPrediction=false;
-#ifdef TH_ASSIST_DLL
-                { std::lock_guard lock(controls::state.mutex);
-                  showPrediction=controls::state.showPrediction;
-                  if(!showPrediction || !playing || !(dodge.enabled || collect.enabled || (autoplay.enabled && !s.dialogue))) controls::state.prediction.count=0;
+                {
+                    std::lock_guard lock(controls::state.mutex); auto& ui=controls::state;
+                    playing=playing && !ui.menu;
+                    cue=ui.cue && foreground && !ui.menu;
+                    const auto nowMs=GetTickCount64();
+                    if(playing && !s.dialogue && (ui.zones || ui.meter) && nowMs-ui.danger.stamp>=45)
+                        ui.danger.sample(s,ui.zones,nowMs);
+                    if(!playing || s.dialogue) ui.danger.stamp=0;
+                    assist34::Prompt prompt;
+                    if(!ui.menu && !ui.cue && s.scene==2 && !active && (foreground || inWindow) &&
+                        controls::backgroundHooksReady() && (ui.retry || ui.resume)) {
+                        try {prompt=gamePrompt(game,ui.retry,ui.resume);} catch(const std::exception&) {}
+                    }
+                    if(prompt.kind!=autoMenu.kind || prompt.phase!=autoMenu.phase || !prompt.kind ||
+                        (prompt.kind==1 && prompt.index!=2)) until=0;
+                    if(auto key=autoMenu.step(prompt,nowMs)) {pulse=key;until=nowMs+70;}
+                    unsigned restartKey=0;
+                    if(game.promptLayout && s.scene==2 && (ui.resetMode || ui.recordAuto || ui.cardProfiles || ui.countdown || ui.liveStats || live.w.out.is_open())) {
+                        auto flags=game.read<std::array<unsigned char,10>>(game.layout.pause);
+                        int st=game.read<int>(0x48f314);
+                        bool practice=flags[4]!=0;
+                        bool valid=st>=1 && st<=7 && !flags[5] && !flags[8];
+                        bool armed=valid && foreground && !ui.menu && !ui.cue && controls::backgroundHooksReady()
+                            && !game.read<unsigned char>(0x48f31a) && !flags[1] && !flags[6] &&
+                            ((ui.resetMode==1 && practice) || (ui.resetMode==2 && !practice));
+                        bool fresh=live.stage!=st || live.last>s.simulationFrame;
+                        if(fresh) {
+                            live.stats={};
+                            if(st==1 || practice || live.stage==st) live.restart={};
+                        }
+                        bool death=s.playerState==2 && prevPlayerState!=2 && live.stats.valid;
+                        restartKey=live.restart.step(armed,death,flags[0],practice?1:ui.lossLimit,nowMs);
+                        if(valid && (active || death) && !flags[0] && (fresh || death || !live.stats.valid || live.stats.tick!=s.simulationFrame || (ui.recordAuto && !live.w.out.is_open()))) {
+                            auto& a=live.stats;
+                            live.record(ui.config.parent_path()/L"ReplayEdit"/L"Recordings",s,st,ui.recordAuto,extra.phase);
+                            if(live.failed) {ui.recError=true;ui.recordAuto=false;live.failed=false;}
+                            if(!a.valid || a.tick!=s.simulationFrame || death) {
+                                a.update(s,keyboard->shooting(),ui.liveStats || ui.countdown);
+                                ui.liveLine.clear();
+                                if(ui.countdown) ui.liveLine=a.eta>0?"T-"+std::to_string(a.eta)+"f / "+std::to_string(a.eta*1000/60)+"ms":"T > 1s";
+                                if(ui.liveStats) ui.liveLine+="  U "+std::to_string(a.dodges)+"  HIT "+std::to_string(a.hits)+"  B "+std::to_string(a.bombs)+"  DPS "+(a.target?std::to_string(100*a.on/a.target)+"%":"--");
+                            }
+                            auto k=std::to_wstring(st)+L"_"+std::to_wstring(s.spell);
+                            if(k!=live.key) {
+                                live.key=k;
+                                live.profile=s.spell<0?0:GetPrivateProfileIntW(L"CardProfiles",k.c_str(),0,ui.config.c_str());
+                            }
+                        }
+                        if(ui.cardProfiles && live.profile && live.card==s.spell) {
+                                pilot.bossPriority=live.profile==2;
+                                pilot.steady=true;
+                        }
+                    } else {
+                        live.restart={};live.key.clear();ui.liveLine.clear();
+                        if(live.stage) live.record({},s,0,false,0);
+                    }
+                    if(!ui.recordAuto && live.w.out.is_open()) live.record({},s,live.stage,false,0);
+                    controls::promptFrame=restartKey?restartKey:(nowMs<until?pulse:0);
+                    controls::skipFrame=controls::skipKeys(s.scene,s.dialogue,playing,ui.skipDialogue,ui.skipCredits,
+                        !ui.cue && !ui.menu && (foreground || inWindow) && controls::backgroundHooksReady(),GetTickCount64());
+                    if(!cue || !playing || s.dialogue) ui.cueTime=0;
+                    ui.playing=playing; ui.bullets=int(s.bullets.size()); ui.lasers=int(s.lasers.size());
+                    ui.power=s.power; ui.bombs=s.bombs; ui.lunatic=s.scene==2 && s.difficulty==scoring::Rules::lunaticLevel;
+                    ui.difficulty=s.scene==2 ? s.difficulty:-1;
+                    const auto* currentCard=s.scene==2 ? extraProfile(s.spellKey):nullptr;
+                    ui.pattern=currentCard ? std::string(currentCard->name):"--";
+                    // Copy raw geometry before obstacles() adds virtual body circles.
+                    ui.hitboxes.capture(playing && ui.showEnemyHitboxes,playing && ui.showSpellHitboxes,
+                                        s.enemies,s.bullets,s.lasers,
+                                        playing && ui.showPlayerHitbox,s.player,s.radius,
+                                        ui.dangerOnly ? float(ui.dangerRadius):0.f);
+                    pilot.preferredPoint=ui.routes.step(s.scene==2 ? s.spellKey:"",s.player,s.simulationFrame,playing);
+                    ui.hitboxTime=GetTickCount64();
+                    ui.lastDecisionMs=autoplay.enabled ? lastDecisionUs/1000.f:0.f;
+                    showPrediction=ui.showPrediction || (ui.ghost && cue);
+                    if(!showPrediction || !playing || !(dodge.enabled || collect.enabled || autoplay.enabled || (ui.ghost && cue))) ui.prediction.count=0;
                 }
 #endif
                 auto threats=obstacles(s.bullets,s.enemies);
                 double now=std::chrono::duration<double>(tick-start).count();
-                bool autoMove=autoplay.enabled && !s.dialogue;
-                if(!autoMove || !playing) {
-                    sweep.cancel(); survival={}; plannedFrame=std::numeric_limits<uint32_t>::max(); previousMove={};
-                    // Pausing must not reset a card's route to its opening.
-                    if(!autoMove || s.scene!=2) extra.reset();
+                bool autoMove=autoplay.enabled;
+                const bool effectiveOneCC=autoMove && oneCC;
+                bool advise=cue && !s.dialogue;
+                if((!autoMove && !advise) || !playing) {
+                    pilot.suspend((!autoMove && !advise) || s.scene!=2);
+                    plannedFrame=std::numeric_limits<uint32_t>::max();
                 }
-                if(playing && (dodge.enabled || collect.enabled || autoMove)) {
+                if(playing && (dodge.enabled || collect.enabled || autoMove || advise)) {
                     auto user = keyboard->user();
-                    intent=intention(s.player,s.fast,s.items,s.enemies,user,collect.enabled,autoMove,s.power,scoreMode);
-                    auto escapeGoal=autoMove ? survival.update(s.player,s.lasers,s.simulationFrame):std::nullopt;
-                    auto cardGoal=autoMove ? extra.update(s.spellKey,s.simulationFrame,s.player,s.bullets,s.lasers,s.enemies):std::nullopt;
-                    if(cardGoal) {
-                        sweep.cancel();
-                        intent={toward(s.player,*cardGoal,s.fast),Objective::Extra,*cardGoal};
-                    } else if(escapeGoal) {
-                        sweep.cancel();
-                        intent={toward(s.player,*escapeGoal,s.fast),Objective::Survive,*escapeGoal};
-                    } else if(autoMove && sweep.update(now,s.player,s.power,s.items,s.enemies,threats,s.lasers,scoreMode,
-                        keyboard->physicalFocus() ? s.slow:s.fast,s.radius))
-                        intent={toward(s.player,sweep.goal,s.fast),Objective::Sweep,sweep.goal};
-                    focused=keyboard->physicalFocus() || (autoMove && preferFocus(s.player,threats,intent,s.lasers));
-                    s.speed=focused ? s.slow:s.fast;
-                    if(autoMove) {
-                        if(plannedFrame!=s.simulationFrame || (keyboard->physicalFocus() && !route.focus) || (showPrediction && !route.path.count)) {
-                            Vec goal=intent.target.value_or(Vec{s.player.x+intent.direction.x*80.f,s.player.y+intent.direction.y*80.f});
-                            navigation::Forecast forecast(threats,s.lasers,extra.card==ExtraCard::Laevateinn);
-                            route=navigation::choose(s.player,s.fast,s.slow,s.radius,forecast,goal,intent.direction,focused,keyboard->physicalFocus(),previousMove,
-                                extra.card==ExtraCard::Maze ? .8f:.22f,extra.orbitLane(),showPrediction);
+                    const bool forced=keyboard->physicalFocus();
+                    if(autoMove || advise) {
+                        if(plannedFrame!=s.simulationFrame || lastDialogue!=s.dialogue || (forced && !route.focus) || (showPrediction && !route.path.count)) {
+                            const auto dt0=Clock::now();
+                            route=pilot.decide(s,threats,now,scoreMode,humanize,forced,showPrediction,rageMode,effectiveOneCC);
+                            lastDecisionUs=uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-dt0).count());
                             plannedFrame=s.simulationFrame;
+                            lastDialogue=s.dialogue;
                         }
+                        intent=pilot.intent;
                         d=route.direction; focused=route.focus; s.speed=focused ? s.slow:s.fast;
-                    } else d=plan(s.player,s.speed,s.radius,threats,intent.direction,s.lasers);
-                    if(!autoMove && focused && !keyboard->physicalFocus() && clearance(s.player,velocity(d,s.slow),s.radius,threats,s.lasers)<0) {
-                        auto fast=plan(s.player,s.fast,s.radius,threats,intent.direction,s.lasers);
-                        if(clearance(s.player,velocity(fast,s.fast),s.radius,threats,s.lasers)>clearance(s.player,velocity(d,s.slow),s.radius,threats,s.lasers)) {
-                            focused=false; s.speed=s.fast; d=fast;
-                        }
+                    } else {
+                        focused=forced; s.speed=focused ? s.slow:s.fast;
+                        intent=intention(s.player,s.fast,s.items,s.enemies,user,collect.enabled,false,s.power);
+                        d=plan(s.player,s.speed,s.radius,threats,intent.direction,s.lasers);
                     }
-                    correction = autoMove || d != user;
-                    previousMove=d;
+                    correction = !cue && (autoMove || d != user);
+                    if(advise) {
+                        std::lock_guard lock(controls::state.mutex);
+                        auto& ui=controls::state;
+                        ui.cueDir=d;ui.cueAt=s.player;ui.cueTime=GetTickCount64();
+                    }
 #ifdef TH_ASSIST_DLL
-                    if(showPrediction) {
-                        auto path=autoMove ? route.path:prediction::project(s.player,d,s.speed);
-                        if(!autoMove) { path.target=intent.target; path.focus=focused; }
+                    if(showPrediction && (!cue || advise)) {
+                        auto path=(autoMove || advise) ? route.path:prediction::project(s.player,d,s.speed);
+                        if(!autoMove && !advise) { path.target=intent.target; path.focus=focused; }
                         std::lock_guard lock(controls::state.mutex);
                         controls::state.prediction=path; controls::state.predictionTime=GetTickCount64();
                     }
 #endif
-                    if(correction && game.foreground()) keyboard->correct(d);
-                    else keyboard->release(game.foreground());
-                } else keyboard->release(game.foreground());
-                keyboard->focus(autoMove && playing && focused,game.foreground());
-                keyboard->shoot(autoplay.enabled && playing,game.foreground());
-                bool eligible=bombEligible(playing,autobomb.enabled || autoplay.enabled,s.playerState,
+                    if(correction && (inWindow || game.foreground())) {
+                        keyboard->correct(d,autoMove,focused);
+                        if(autoMove && !s.dialogue && s.playerState==0 && d!=Direction{}) {
+                            if(s.simulationFrame!=stallFrame) {
+                                const bool xStuck=d.x!=0 && ((d.x<0 && s.player.x>10.f) || (d.x>0 && s.player.x<374.f)) &&
+                                    std::abs(s.player.x-stallPos.x)<.05f;
+                                const bool yStuck=d.y!=0 && ((d.y<0 && s.player.y>18.f) || (d.y>0 && s.player.y<430.f)) &&
+                                    std::abs(s.player.y-stallPos.y)<.05f;
+                                if(stallFrame!=0 && s.simulationFrame-stallFrame<=4 && (xStuck || yStuck)) ++stallCount;
+                                else stallCount=0;
+                                stallFrame=s.simulationFrame;
+                                stallPos=s.player;
+                                if(stallCount>=4 && tick-lastRepulse>=std::chrono::milliseconds(250) && game.foreground()) {
+                                    lastRepulse=tick;
+                                    keyboard->repulse(d,focused);
+                                    if(tick-lastStallLog>=std::chrono::seconds(1)) {
+                                        lastStallLog=tick;
+#ifdef TH_ASSIST_DLL
+                                        std::ofstream out(controls::state.config.parent_path()/L"overlay.log",std::ios::app);
+                                        out<<"stall repulse f="<<s.simulationFrame<<" pos=("<<s.player.x<<','<<s.player.y
+                                           <<") dir=("<<d.x<<','<<d.y<<") focus="<<focused<<" xStuck="<<xStuck<<" yStuck="<<yStuck<<'\n';
+#endif
+                                    }
+                                }
+                            }
+                        } else {
+                            stallCount=0; stallFrame=0;
+                        }
+                    } else {
+                        keyboard->release(game.foreground());
+                        stallCount=0; stallFrame=0;
+                    }
+                } else {
+                    keyboard->release(game.foreground());
+                    stallCount=0; stallFrame=0;
+                }
+                bool stillHere=inWindow || game.foreground();
+                keyboard->focus(autoMove && playing && stillHere && focused,stillHere);
+                keyboard->shoot(autoplay.enabled && playing && stillHere && (!autoMove || pilot.entry.canFire(s,now,effectiveOneCC)),stillHere);
+                // 1CC is active only during Autoplay and strictly forbids bombing even if F6 is armed.
+                bool eligible=!effectiveOneCC && bombEligible(playing,autobomb.enabled,s.playerState,
                     s.bombActive,s.dialogue,s.grace);
-                bool imminentTrail=autoMove && extra.card==ExtraCard::Laevateinn && plannedFrame==s.simulationFrame && route.safeFrames<6;
+                bool imminentTrail=autoMove && extra.card==ExtraCard::Laevateinn && plannedFrame==s.simulationFrame && route.safeFrames<3;
                 bool trapped=eligible && (imminentTrail || !escapeAvailable(s.player,s.radius,threats,
                     keyboard->physicalFocus() ? s.slow:s.fast,s.slow,s.lasers));
-                keyboard->bomb(bomb.update(now,eligible,trapped),game.foreground());
+                stillHere=inWindow || game.foreground();
+                keyboard->bomb(!effectiveOneCC && bomb.update(now,eligible && stillHere,trapped),stillHere);
+                keyboard->publish();
+#ifdef TH_ASSIST_DLL
+                bool measured=playing && autoMove && !cue && !s.dialogue && s.scene==2 && s.playerState==0;
+                bool hit=autoMove && s.scene==2 && s.playerState==2 && prevPlayerState!=2;
+                meter.sample(s.simulationFrame,inWindow?(foreground?1:2):0,measured,hit);
+                dirtyStats|=measured || hit;
+                if(dirtyStats && (tick>=nextStats || hit || !measured)) {
+                    writer.publish(meter);nextStats=tick+std::chrono::seconds(2);dirtyStats=false;
+                }
+#endif
+                // Record last ~5s of unique frames for automatic death blackbox dumps.
+                const auto* liveCard=s.scene==2 ? extraProfile(s.spellKey):nullptr;
+                const std::string cardName=liveCard ? std::string(liveCard->name):std::string{};
+                if(autoMove || !liveCard) manualCard.reset();
+                else if(playing && (!recorder.latest() || recorder.latest()->frame!=s.simulationFrame))
+                    manualCard.update(s.spellKey,s.simulationFrame,s.player,s.bullets,s.lasers,s.enemies);
+                const int recordedPhase=autoMove ? extra.phase:manualCard.phase;
+                if(s.scene==2 && s.playerState==2 && prevPlayerState!=2 && recorder.size()>0) {
+                    auto hit=recorder.classify(s.player,s.radius,s.enemies,s.bullets,s.lasers,
+                                               s.simulationFrame,cardName,recordedPhase);
+                    recorder.record(s.simulationFrame,s.scene,s.spell,s.difficulty,s.power,s.bombs,s.playerState,
+                                    s.dialogue,s.player,s.fast,s.slow,s.radius,false,{},false,0,0,0,s.spellKey,
+                                    cardName,hit.phase,"Hit",{},s.enemies,s.bullets,s.lasers);
+#ifdef TH_ASSIST_DLL
+                    int lang=0;
+                    std::filesystem::path folder;
+                    {
+                        std::lock_guard lock(controls::state.mutex);
+                        lang=int(controls::state.language);
+                        controls::state.lastHit=hit.format(lang);
+                        folder=controls::state.config.parent_path();
+                    }
+                    std::string header="Scarlet Assist "+std::string(app::version)+" auto="+std::to_string(autoMove)+
+                        " score="+std::to_string(scoreMode)+" rage="+std::to_string(rageMode)+
+                        " 1cc="+std::to_string(oneCC)+" human="+std::to_string(humanize)+
+                        " fast="+std::to_string(s.fast)+" slow="+std::to_string(s.slow)+" radius="+std::to_string(s.radius);
+                    auto dumped=recorder.flush(folder,header,hit,20);
+                    if(!dumped.empty()) {
+                        std::ofstream out(folder/L"overlay.log",std::ios::app);
+                        out<<"blackbox saved "<<dumped.filename().string()<<" cause="<<hit.cause
+                           <<" frame="<<hit.frame<<" safe="<<hit.safeFrames<<'\n';
+                    }
+#else
+                    std::cout<<"BLACKBOX HIT: "<<hit.format(1)<<'\n'<<std::flush;
+#endif
+                } else if(s.scene==2 && playing && !s.dialogue && (s.playerState==0 || s.playerState==3)) {
+                    recorder.record(s.simulationFrame,s.scene,s.spell,s.difficulty,s.power,s.bombs,s.playerState,
+                                    s.dialogue,s.player,s.fast,s.slow,s.radius,
+                                    autoMove,d,focused,route.safeFrames,route.margin,lastDecisionUs,
+                                    s.spellKey,cardName,recordedPhase,std::string(objectiveName(intent.objective)),
+                                    intent.target,s.enemies,s.bullets,s.lasers);
+                } else if(s.scene!=2) {
+                    recorder.reset();
+                }
+                prevPlayerState=s.playerState;
             }
             if(tick>=report) {
                 int redCount=0, bossLife=0;
@@ -827,11 +998,14 @@ int assistMain(int argc,char** argv) {
                 for(const auto& enemy:s.enemies) if(enemy.boss) bossLife+=enemy.life;
                 std::cout << "F8=" << dodge.enabled << " F7=" << collect.enabled << " F6=" << autobomb.enabled << " F5=" << autoplay.enabled
                     << " scorePriority=" << scoreMode
+                    << " rage=" << (scoreMode && rageMode)
+                    << " oneCC=" << (autoplay.enabled && oneCC)
+                    << " humanizer=" << humanize
                     << " objective=" << objectiveName(intent.objective) << " scene=" << s.scene << " active=" << s.active << " player=(" << s.player.x << ',' << s.player.y
                     << ") state=" << s.playerState << " speed=" << s.speed << " radius=" << s.radius
                     << " bullets=" << s.bullets.size() << " lasers=" << s.lasers.size() << " items=" << s.items.size() << " enemies=" << s.enemies.size()
                     << " redP=" << redCount << " bossHP=" << bossLife
-                    << " power=" << s.power << "/128 bombs=" << s.bombs << " bombActive=" << s.bombActive
+                    << " difficulty=" << s.difficulty << " power=" << s.power << "/128 bombs=" << s.bombs << " bombActive=" << s.bombActive
                     << " grace=" << s.grace << " dialogue=" << s.dialogue << " focus=" << focused
                     << " routeFrames=" << route.safeFrames
                     << " spell=" << s.spell << " spellState=" << s.spellState
@@ -864,8 +1038,11 @@ int assistMain(int argc,char** argv) {
                 }
                 report=tick+std::chrono::seconds(1);
             }
-            std::this_thread::sleep_until(tick+std::chrono::milliseconds(8));
+            std::this_thread::sleep_until(tick+std::chrono::milliseconds(3));
         }
+#ifdef TH_ASSIST_DLL
+        writer.publish(meter);
+#endif
         if(keyboard) { keyboard->release(game.foreground()); keyboard->shoot(false,game.foreground()); keyboard->focus(false,game.foreground()); keyboard->bomb(false,game.foreground()); }
         return 0;
     } catch(const std::exception& error) {

@@ -4,9 +4,10 @@
 #include <string_view>
 
 enum class ExtraCard { None, Selene, Flare, Stone, Cranberry, Laevateinn, Four,
-                       Kagome, Maze, Starbow, Catadioptric, Clock, NoneLeft, Qed };
+                       Kagome, Maze, Starbow, Catadioptric, Clock, NoneLeft, Qed,
+                       Wing, Bloodstain, Heart };
 struct ExtraProfile { std::string_view key,name; ExtraCard card; };
-inline constexpr std::array<ExtraProfile,13> extraProfiles{{
+inline constexpr std::array<ExtraProfile,16> extraProfiles{{
     {"ST_ECLDATA7_SUB22_0","Silent Selene",ExtraCard::Selene},
     {"ST_ECLDATA7_SUB23_0","Royal Flare",ExtraCard::Flare},
     {"ST_ECLDATA7_SUB24_0","Philosopher's Stone",ExtraCard::Stone},
@@ -19,7 +20,10 @@ inline constexpr std::array<ExtraProfile,13> extraProfiles{{
     {"ST_ECLDATA7_SUB54_0","Catadioptric",ExtraCard::Catadioptric},
     {"ST_ECLDATA7_SUB57_0","Clock That Ticks Away the Past",ExtraCard::Clock},
     {"ST_ECLDATA7_SUB60_0","And Then Will There Be None",ExtraCard::NoneLeft},
-    {"ST_ECLDATA7_SUB68_0","Ripples of 495 Years",ExtraCard::Qed}
+    {"ST_ECLDATA7_SUB68_0","Ripples of 495 Years",ExtraCard::Qed},
+    {"ST_ECLDATA7_EXEX1_0","Fragile Wing",ExtraCard::Wing},
+    {"ST_ECLDATA7_EXEX2_0","Creeping Bloodstain",ExtraCard::Bloodstain},
+    {"ST_ECLDATA7_EXEX3_0","Danmaku Heart",ExtraCard::Heart}
 }};
 inline const ExtraProfile* extraProfile(std::string_view key) {
     for(const auto& p:extraProfiles) if(p.key==key) return &p;
@@ -40,10 +44,17 @@ struct ExtraStrategy {
     float mazeGap=1.570796327f;
     bool mazeEmitting=false,mazePause=false;
     uint32_t mazeLastEmission=0;
+    uint32_t lastThreat=0;
+    int evadeSide=0;
+    bool finale() const {
+        return card==ExtraCard::Wing || card==ExtraCard::Bloodstain || card==ExtraCard::Heart;
+    }
     MazeCorridor mazeCorridor;
-    std::optional<navigation::OrbitLane> mazeRoute;
-    bool mazeGateMode=false;
+    std::optional<navigation::OrbitLane> mazeRoute,swordRoute;
+    bool mazeGateMode=false,mazeRageBottom=false;
     std::optional<navigation::OrbitLane> orbitLane() const {
+        if(swordRoute) return swordRoute;
+        if(mazeRageBottom) return std::nullopt;
         if(mazeRoute) return mazeRoute;
         if(mazeGateMode) return std::nullopt;
         if(card==ExtraCard::Maze && bossKnown && boss.y>180) return navigation::OrbitLane{boss,90,mazePause ? 0.f:(phase==0 ? -1.f:1.f)};
@@ -52,12 +63,14 @@ struct ExtraStrategy {
     const ExtraProfile* profile=nullptr;
     void reset() { *this=ExtraStrategy{}; }
     std::optional<Vec> update(std::string_view key,uint32_t frame,Vec p,
-        const std::vector<Bullet>& bullets,const std::vector<Laser>& lasers,const std::vector<Enemy>& enemies) {
+        const std::vector<Bullet>& bullets,const std::vector<Laser>& lasers,const std::vector<Enemy>& enemies,
+        bool rage=false,bool oneCC=false) {
         const auto* selected=extraProfile(key);
         if(!selected) { reset(); return std::nullopt; }
         if(card!=selected->card || frame<lastFrame) {
             reset(); profile=selected; card=selected->card; entered=frame;
         }
+        swordRoute.reset();
         bool newFrame=frame!=lastFrame;
         lastFrame=frame;
         const Enemy* main=nullptr;
@@ -85,7 +98,7 @@ struct ExtraStrategy {
             // remains enabled; the guide's stationary finish is shot-dependent.
             if(phase==0 && (p.y<260 || age>150)) phase=1;
             if(phase==1 && age>240) phase=2;
-            target={192,phase<2 ? 240.f:420.f};
+            target={192,phase<2 ? 240.f:376.f};
             break;
         case ExtraCard::Cranberry:
             if(phase==0 && (pressure || bullets.size()>60)) phase=1;
@@ -96,23 +109,118 @@ struct ExtraStrategy {
             const Laser* sword=nullptr;
             for(const auto& l:lasers) if(l.phase!=2 && l.duration>8 && l.end-l.start>220 && (!sword || l.width>sword->width)) sword=&l;
             float swordAngle=sword ? std::remainder(sword->angle,6.283185307f):0;
-            if(phase==0 && boss.x>=188 && boss.x<=196 && boss.y>=70) swordCenterReady=true;
+            if(phase==0 && boss.x>=188 && boss.x<=196 && boss.y>=20 && boss.y<=150) swordCenterReady=true;
             // The opening clockwise swing starts at upper left. Stay BELOW
             // Flandre while it passes overhead, then leave through its wake.
-            if(phase==0 && sword && sword->turn>.005f && swordAngle>.25f && swordAngle<2.f) {
+            if(phase==0 && sword && sword->turn>.005f && swordAngle>0.f && swordAngle<2.f) {
                 phase=1; swordOpeningDone=true;
             }
             if(phase==0 && swordOpeningDone && swordCenterReady && boss.x<184 && boss.y<100) phase=1;
+            const bool verticalBlade=sword && sword->phase==1 && std::abs(swordAngle-1.570796327f)<.2f;
+            const bool returning=verticalBlade && sword->drift.x<-.5f;
+            // Recover immediately when joining mid-cycle (e.g. after a death or
+            // dropped tick) instead of camping under a live vertical sword.
+            if(phase==0 && verticalBlade && boss.y<85.f) {
+                if(p.x<boss.x-16.f && sword->drift.x<=.5f) phase=1;
+                else phase=3;
+                swordOpeningDone=true;
+            }
             if(phase==1 && p.x<60 && p.y<52) phase=2;
-            if(phase==2 && boss.x>350) phase=3;
-            // Do not chase Flandre left into her returning sword. Wait on the
-            // right until the upward swing passes, then descend on its right.
-            if(phase==3 && sword && sword->turn<-.005f && swordAngle<-.7f && swordAngle>-3.1f) phase=4;
-            if(phase==4 && p.y>boss.y+75) { phase=0; swordCenterReady=false; }
-            if(phase==0) target={boss.x,boss.y+100};
-            else if(phase==1) target={20,24};
-            else if(phase==2 || phase==3) target={348,24};
-            else target={std::max(p.x,std::min(348.f,boss.x+90)),boss.y+100};
+            // If a new opening CW swing begins while still in phase 2/3 from a
+            // previous cycle (e.g. after respawn), reset safely below/left.
+            if((phase==2 || phase==3) && sword && sword->turn>.005f && swordAngle>-1.5f && swordAngle<1.5f && p.x>boss.x) {
+                phase=0;
+                swordOpeningDone=true;
+            }
+            // A dropped tick, late start or dodge can skip either corner.
+            // A left-moving vertical blade also identifies the return leg.
+            if((phase==2 && boss.x>350) || (phase<3 && returning && p.y<boss.y+60 && (phase!=1 || p.x>boss.x+20.f))) phase=3;
+            // Do not chase Flandre left into her returning sword, and do not
+            // linger on the right wall at y=24 while the CCW upward swing rises
+            // toward 3 o'clock (angle 0). Drop below early, or right after.
+            const bool risingReturn=sword && sword->turn<-.005f &&
+                ((swordAngle<-.7f && swordAngle>-3.1f) || (swordAngle>=0.f && swordAngle<1.35f) ||
+                 (swordAngle<0.f && swordAngle>=-.7f));
+            if(risingReturn && (phase==3 || (phase<3 && p.y<boss.y+60 && p.x>boss.x+40))) {
+                phase=4;
+                swordOpeningDone=true;
+            }
+            if(phase==4 && p.y>boss.y+75 && (!sword || sword->turn>=-.005f)) { phase=0; swordCenterReady=false; }
+            if(phase==0) {
+                if(sword && sword->turn<-.005f && swordAngle>-2.f && swordAngle<1.5f) {
+                    float sideX=p.x>=boss.x ? std::max(p.x,std::min(348.f,boss.x+100.f)):std::min(p.x,std::max(36.f,boss.x-100.f));
+                    target={sideX,std::max(boss.y+110.f,160.f)};
+                } else {
+                    target={boss.x,boss.y+120};
+                }
+            } else if(phase==1) {
+                // During the opening CW swing, sprint horizontally left at full speed
+                // just until clearing the boss column so Reimu beats the blade without
+                // delaying Marisa's climb above y=40.
+                if(sword && sword->turn>.005f && boss.x>80.f && p.x>boss.x-20.f && p.y>boss.y+50.f)
+                    target={20.f,std::clamp(p.y,boss.y+60.f,200.f)};
+                else if(boss.x<40.f && p.x<boss.x && p.y>boss.y+20.f)
+                    target={8.f,boss.y<60.f ? 16.f:24.f};
+                else
+                    target={20,24};
+            } else if(phase==2) target={348,boss.y<60.f ? 16.f:24.f};
+            else if(phase==3) {
+                // During the vertical left-moving return, ride ahead/above on
+                // the top lane (y=16 when Flandre flies at y<60, clearing her
+                // ContactBox top ~21.3) at full horizontal speed so Reimu and
+                // Marisa clear the CCW spawn zone ahead of slot 2.
+                float trackX=(returning && boss.y<85.f && p.y<boss.y+10.f) ? std::max(24.f,boss.x-40.f):
+                    ((returning && p.x<boss.x+20.f) ? std::max(24.f,boss.x-40.f):348.f);
+                float trackY=boss.y<60.f ? 16.f:24.f;
+                target={trackX,trackY};
+            } else if(sword && sword->turn<-.005f && swordAngle>=0.f && swordAngle<1.35f && p.x>=boss.x+40.f && p.y<boss.y+40.f) {
+                // Still high on the right while the CCW blade rises below horizontal:
+                // hug the top wall away from the pivot instead of dropping into the sweep arc.
+                target={348.f,16.f};
+            } else if(sword && sword->turn<-.005f && (p.x<boss.x+(swordAngle<0.f ? 120.f:40.f) || p.y>=boss.y+60.f)) {
+                // Oracle-verified 1CC outer-left drop around the CCW return:
+                // 1) sprint left at y=16 ahead of the rising blade,
+                // 2) dive straight down the left flank (x=26, or x=8 when boss.x<56) to y=202
+                //    before the blade reaches horizontal left,
+                // 3) sweep right below Flandre at y=202 once down so the 50-frame beam
+                //    sees the escape below the blade instead of camping at x=26 into t=788.
+                float dropX=boss.x<56.f ? 8.f:20.f;
+                if(swordAngle>-.90f && swordAngle<.05f && p.x>64.f && p.y<boss.y+40.f) {
+                    target={dropX,16.f};
+                } else if(swordAngle<=-.90f && swordAngle>=-2.55f && p.y<188.f) {
+                    target={dropX,198.f};
+                } else if(swordAngle<-2.55f || swordAngle>2.35f) {
+                    target={std::clamp(boss.x+65.f,26.f,348.f),198.f};
+                } else if(swordAngle>=1.35f) {
+                    target={std::min(348.f,boss.x+65.f),198.f};
+                } else if(p.x<=64.f && p.y<188.f) {
+                    target={dropX,198.f};
+                } else {
+                    target={dropX,16.f};
+                }
+                // Build a timed 50-frame leg guide (no slow cursor lag, so fast sprint
+                // never stalls in Focus): dive straight down at x=20 (or x=8 when boss.x<56)
+                // to y=198, then clear past boss.x+70 so the vertical finish blade misses Reimu.
+                navigation::OrbitLane guide;
+                guide.center=boss; guide.timed=true; guide.guideOnly=true;
+                float estX=p.x, estY=p.y;
+                const float estSpd=4.f;
+                for(int k=0;k<navigation::horizon;++k) {
+                    float a=std::remainder(sword->angle+sword->turn*(k+1),6.283185307f);
+                    Vec bx{std::clamp(boss.x+(main ? main->v.x*(k+1):0.f),8.f,376.f),
+                           std::clamp(boss.y+(main ? main->v.y*(k+1):0.f),16.f,200.f)};
+                    float dX=bx.x<56.f ? 8.f:20.f;
+                    Vec leg=(estY<190.f && a>-2.95f && a<.05f)
+                        ? ((a>-.90f && estX>64.f && estY<bx.y+40.f) ? Vec{dX,16.f}:Vec{dX,198.f})
+                        : Vec{std::clamp(bx.x+70.f,26.f,348.f),198.f};
+                    guide.waypoints[k]=leg;
+                    Vec step=subtract(leg,Vec{estX,estY});
+                    float len=std::hypot(step.x,step.y);
+                    if(len>estSpd) { estX+=step.x*estSpd/len; estY+=step.y*estSpd/len; }
+                    else { estX=leg.x; estY=leg.y; }
+                }
+                swordRoute=guide;
+            } else target={std::max(p.x,std::min(348.f,boss.x+110.f)),boss.y+105.f};
             break;
         }
         case ExtraCard::Four: {
@@ -127,7 +235,17 @@ struct ExtraStrategy {
         case ExtraCard::Maze: {
             // Flandre enters from the top, then teleports into the center.
             // Do not orbit that temporary entry position.
-            if(boss.y<180) { target={192,330}; break; }
+            if(boss.y<180) { mazeRageBottom=false; target={192,330}; break; }
+            if(rage) {
+                // In Score priority + RAGE, shoot straight from below Flandre
+                // instead of orbiting so focused fire ends Maze of Love faster.
+                mazeRageBottom=true;
+                mazeGateMode=false;
+                mazeRoute.reset();
+                target={boss.x,std::clamp(boss.y+156.f,360.f,385.f)};
+                break;
+            }
+            mazeRageBottom=false;
             mazeCorridor.observe(boss,bullets);
             if(!mazeCorridor.gates.empty()) mazeGateMode=true;
             for(const auto& b:bullets) if(b.radius<2.5f && b.age>=0) mazeGateMode=true;
@@ -244,9 +362,48 @@ struct ExtraStrategy {
             retreat=retreat || pressure;
             target={192,retreat ? std::min(416.f,p.y+22):285.f};
             break;
+        case ExtraCard::Wing:
+        case ExtraCard::Bloodstain:
+        case ExtraCard::Heart: {
+            // Extra's three optional final cards. React to observed streams,
+            // stationary trails and low crystals, without relying on a timer
+            // measured from spell start (also works on a mid-card restart).
+            const bool blood=card==ExtraCard::Bloodstain;
+            const bool heart=card==ExtraCard::Heart;
+            int low=0;
+            bool aimed=false;
+            float left=0,right=0;
+            for(const auto& b:bullets) {
+                if(b.state==0 || b.state>=5) continue;
+                Vec delta=subtract(b.p,p);
+                bool still=dot(b.v,b.v)<.0025f;
+                if(b.p.y>365 && std::abs(delta.x)<100) ++low;
+                if(blood && still && dot(delta,delta)<65*65) aimed=true;
+                if(b.v.y>0 && delta.y<=0 && delta.y>=-160) {
+                    float time=-delta.y/b.v.y;
+                    if(time<36 && std::abs(delta.x+time*b.v.x)<b.radius+16) aimed=true;
+                }
+                float dx=delta.x+12*b.v.x, dy=delta.y+12*b.v.y;
+                if(std::abs(dy)<80 && std::abs(dx)<120)
+                    (dx<0 ? left:right)+=(blood && still ? 2.f:1.f);
+            }
+            if(aimed) {
+                if(!evadeSide) {
+                    if(p.x<85 || p.x>299) evadeSide=p.x<85 ? 1:-1;
+                    else if(left!=right) evadeSide=left<right ? -1:1;
+                    else evadeSide=p.x<boss.x ? -1:1;
+                }
+                lastThreat=frame;
+            } else if(frame-lastThreat>12) evadeSide=0;
+            float y=heart && low>=3 ? 302.f : (blood ? 339.f:360.f);
+            if(oneCC && !heart) y+=12;
+            float offset=evadeSide*(blood ? 76.f:56.f);
+            target={std::clamp(boss.x+offset,56.f,328.f),y};
+            break;
+        }
         default:break;
         }
-        target.x=std::clamp(target.x,16.f,368.f); target.y=std::clamp(target.y,20.f,420.f);
+        target.x=std::clamp(target.x,card==ExtraCard::Laevateinn ? 8.f:16.f,368.f); target.y=std::clamp(target.y,card==ExtraCard::Laevateinn ? 16.f:20.f,420.f);
         return target;
     }
 };
